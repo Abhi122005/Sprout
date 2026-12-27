@@ -4,9 +4,31 @@ import { taskDeadline, scheduleTask, removeSchedule, localDateKey, rollover, isD
 import { recordCompletion, studyRecommendations } from "./recommendations.js";
 import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask } from "./planner.js";
 import { loadState, saveState } from "./storage.js";
-import { newFocusTimer, pauseOrResume, switchTimerMode, advanceTimer, formatTime } from "./focus-timer.js";
+import {
+  DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
+  MIN_LONG_BREAK_INTERVAL, MAX_LONG_BREAK_INTERVAL,
+  validateDurationInput, normalizePomodoroSettings, newFocusTimer, pauseOrResume, resetTimer,
+  recommendedBreakType, switchTimerMode, applyTimerDurations,
+  syncTimer, elapsedSessionSeconds, recordFocusSession, sanitizeActiveTimer,
+  filterFocusHistory, summarizeFocusHistory, formatTime,
+} from "./focus-timer.js";
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const KEY='sprout.v1',DEF={set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},name:'',subs:[],time:'Morning',energy:null,tasks:[],hist:[],completionHistory:[],occurrenceHistory:[],streak:0,subjectColors:{}};
+const KEY='sprout.v1',DEF={
+  set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},
+  pomodoro:{...DEFAULT_POMODORO},
+  activeTimer:null,
+  name:'',
+  subs:[],
+  time:'Morning',
+  energy:null,
+  tasks:[],
+  hist:[],
+  completionHistory:[],
+  occurrenceHistory:[],
+  focusHistory:[],
+  streak:0,
+  subjectColors:{}
+};
 let S=loadState(localStorage,DEF,KEY);
 const palette = ['#3976b8','#8b5ca8','#38845b','#b36b25','#b34f70','#237f86','#886b36','#635bc0','#a54b3c','#526b80'];
 const subjectKey = subject => String(subject || 'General').trim().toLowerCase() || 'general';
@@ -30,7 +52,27 @@ const validColor = color => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(
   for (const name of subjects) {
     if (validColor(colors[name])) continue;
 
-    let color = palette.find(value => !used.has(value));
+    const distance = (a, b) => {
+    const rgb = hex => [1, 3, 5].map(
+        i => parseInt(hex.slice(i, i + 2), 16)
+    );
+    const x = rgb(a);
+    const y = rgb(b);
+    return Math.sqrt(
+        x.reduce((sum, value, i) =>
+            sum + (value - y[i]) ** 2, 0)
+    );
+};
+
+const separation = candidate => used.size
+    ? Math.min(...[...used].map(
+        existing => distance(candidate, existing)
+    ))
+    : Infinity;
+
+let color = palette
+    .filter(value => !used.has(value))
+    .sort((a, b) => separation(b) - separation(a))[0];
 
     if (!color) {
       let index = used.size;
@@ -60,10 +102,16 @@ function subjectColorPanel() {
   if (!subjects.length) return '';
   return `<section class="card subject-colors" aria-labelledby="subject-colors-title">
     <h2 id="subject-colors-title">Subject colors</h2>
+<button type="button" class="b o" id="reset-subject-colors">Reset default colors</button>
     <p class="mut">Choose a color for each subject. Your choices are saved on this device.</p>
-    <div class="subject-color-grid">${subjects.map((subject, i) => `<label for="subject-color-${i}">
+    <div class="subject-color-grid">${subjects.map((subject, i) => `<div class="subject-color-item"><label for="subject-color-${i}">
       <input id="subject-color-${i}" type="color" data-subject-color="${esc(subjectKey(subject))}" value="${subjectColor(subject)}">
-      <span>${esc(subject)}</span></label>`).join('')}</div></section>`;
+      <span>${esc(subject)}</span></label>
+<input type="text" maxlength="7"
+  data-subject-hex="${esc(subjectKey(subject))}"
+  aria-label="${esc(subject)} HEX color"
+  value="${subjectColor(subject)}"
+  pattern="#[0-9a-fA-F]{6}"></div>`).join('')}</div></section>`;
 }
 
 function save(){
@@ -101,6 +149,7 @@ function watchMidnight() {
   const changed = reconcileDay(now);
   const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   midnightTimer = setTimeout(watchMidnight, midnight - now);
+  if (T.on && T.run) tick();
   // Keep an active focus session or an in-progress edit intact.
   if (!changed) return;
   if (location.hash.split('?')[0] === '#/today') draw(true);
@@ -156,8 +205,17 @@ function priorityFields(task = {}) {
   </div><p class="mut" id="${id}-hint">For repeats, priority applies to the series and the deadline applies only to this occurrence.</p>`;
 }
 
+function noteField(task = {}) {
+  return `<label class="f">Notes (optional)<textarea name="notes" rows="2">${esc(task.notes || '')}</textarea></label>
+    <button type="button" class="lnk" data-a="clearNote">Clear note</button>`;
+}
+
+function noteSummary(task) {
+  return task.notes ? `<span class="schedule">📝 ${esc(task.notes)}</span>` : '';
+}
+
 function planSummary(t) {
-  return `${subjectDot(t.s)}<b>${esc(t.t)}</b>${t.done?' ✓ done':''}<br><span class="mut" style="font-size:.875rem">${esc(t.s)} · ${esc(t.m||25)} min · First step: ${esc(t.tiny)}</span>${prioritySummary(t)}${scheduleSummary(t)}`;
+  return `${subjectDot(t.s)}<b>${esc(t.t)}</b>${t.done?' ✓ done':''}<br><span class="mut" style="font-size:.875rem">${esc(t.s)} · ${esc(t.m||25)} min · First step: ${esc(t.tiny)}</span>${prioritySummary(t)}${scheduleSummary(t)}${noteSummary(t)}`;
 }
 
 function prioritySummary(task, info = deadlineInfo(task, day)) {
@@ -191,7 +249,7 @@ function todayList(plan, limit) {
         data-occurrence="${occurrenceKey(t) || ''}" data-v="${id}" ${t.done ? 'checked' : ''}>
         <span>${subjectDot(t.s)}<b class="${t.done ? 'd' : ''}">${esc(low ? t.tiny : t.t)}</b><br>
         <span class="mut">${esc(context)}${t.done ? ' · Done ✓' : ''}</span>
-        ${prioritySummary(t, item)}${scheduleSummary(t)}</span>
+        ${prioritySummary(t, item)}${scheduleSummary(t)}${noteSummary(t)}</span>
       </label>
       <div class="row"><span class="tag">${low ? 10 : item.minutes} min</span>
         ${t.done || !key ? '' : move('up', index === 0) + move('down', index === items.length - 1)}
@@ -257,6 +315,196 @@ function completionLog() {
   </details>`;
 }
 
+const sessionTimeFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+function displaySessionTime(iso) {
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) ? sessionTimeFormat.format(date) : 'Unknown time';
+}
+
+function activeFocusMinutes() {
+  if (S.pomodoro?.customized) return S.pomodoro.focusMinutes;
+  return S.energy && EN[S.energy] ? EN[S.energy].m : DEFAULT_POMODORO.focusMinutes;
+}
+
+function activePomodoroOptions() {
+  const todayStats = summarizeFocusHistory(S.focusHistory, day);
+  return {
+    ...normalizePomodoroSettings(S.pomodoro),
+    focusMinutes: activeFocusMinutes(),
+    completedFocus: todayStats.todaySessions,
+  };
+}
+
+function persistActiveTimer() {
+  if (T && T.on) {
+    const { iv, ...snapshot } = T;
+    S.activeTimer = sanitizeActiveTimer(snapshot);
+  } else {
+    S.activeTimer = null;
+  }
+  save();
+}
+
+function recordSessionIfNeeded(status = 'completed') {
+  if (!T || T.mode !== 'focus' || T.recorded) return null;
+  const now = new Date();
+  const result = recordFocusSession(S.focusHistory, T, {
+    now,
+    dateKey: day,
+    energy: S.energy,
+    status,
+  });
+  if (!result.entry) return null;
+  S.focusHistory = result.history;
+  T = result.timer;
+  S._fhcf = false;
+  persistActiveTimer();
+  const fh = $('#focus-history');
+  if (fh) fh.innerHTML = focusHistoryInner();
+  return result.entry;
+}
+
+function getNotificationStatus() {
+  try {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    return Notification.permission || 'default';
+  } catch {
+    return 'unsupported';
+  }
+}
+
+function focusStatsText() {
+  const stats = summarizeFocusHistory(S.focusHistory, day);
+  const interval = T.longBreakInterval || S.pomodoro?.longBreakInterval || DEFAULT_POMODORO.longBreakInterval;
+  const completed = Number.isInteger(T.completedFocus) ? T.completedFocus : stats.todaySessions;
+  const cyclePos = completed % interval;
+  const cycleLabel = completed > 0 && cyclePos === 0 ? `${interval}/${interval}` : `${cyclePos}/${interval}`;
+  return `Today: ${stats.todaySessions} completed (${stats.todayMinutes} min) · Cycle: ${cycleLabel}`;
+}
+
+function formatSessionEntry(entry) {
+  const status = entry.status || 'completed';
+  const energyLabel = entry.energy && EN[entry.energy] ? ` · ${EN[entry.energy].t} energy` : '';
+  const statusLabel = status === 'completed'
+    ? 'Completed'
+    : status === 'cancelled'
+      ? 'Cancelled'
+      : 'Interrupted';
+  const durationLabel = status === 'completed'
+    ? `${entry.durationMinutes}-min focus`
+    : `${Math.max(1, Math.round((entry.elapsedSeconds || 60) / 60))} of ${entry.plannedMinutes || entry.durationMinutes}-min focus`;
+  return `<li><b>${durationLabel}</b> · <span class="fh-badge fh-${status}">${statusLabel}</span>${energyLabel}<div class="mut">${esc(displaySessionTime(entry.completedAt))}</div></li>`;
+}
+
+let fhFilter = { date: '', duration: 'all', status: 'all' };
+
+function focusHistoryInner() {
+  const list = Array.isArray(S.focusHistory) ? S.focusHistory : [];
+  const stats = summarizeFocusHistory(list, day);
+  const header = `<summary>Session history (${stats.allEntries})</summary>`;
+  if (!list.length) {
+    return `${header}<p class="mut" style="margin:12px 0 0">Completed, interrupted, and cancelled focus sessions will appear here.</p>`;
+  }
+  const filtered = filterFocusHistory(list, fhFilter);
+  const hasFilter = Boolean(fhFilter.date || fhFilter.duration !== 'all' || fhFilter.status !== 'all');
+  const filters = `<div class="fh-filters" role="group" aria-label="Filter session history">
+    <label for="fh-date">Date<input id="fh-date" type="date" data-fh="date" value="${esc(fhFilter.date)}"></label>
+    <label for="fh-duration">Duration<select id="fh-duration" data-fh="duration">
+      <option value="all" ${fhFilter.duration === 'all' ? 'selected' : ''}>All lengths</option>
+      <option value="short" ${fhFilter.duration === 'short' ? 'selected' : ''}>15 min or less</option>
+      <option value="medium" ${fhFilter.duration === 'medium' ? 'selected' : ''}>16–30 min</option>
+      <option value="long" ${fhFilter.duration === 'long' ? 'selected' : ''}>Over 30 min</option>
+    </select></label>
+    <label for="fh-status">Status<select id="fh-status" data-fh="status">
+      <option value="all" ${fhFilter.status === 'all' ? 'selected' : ''}>All statuses</option>
+      <option value="completed" ${fhFilter.status === 'completed' ? 'selected' : ''}>Completed</option>
+      <option value="interrupted" ${fhFilter.status === 'interrupted' ? 'selected' : ''}>Interrupted</option>
+      <option value="cancelled" ${fhFilter.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
+    </select></label>
+    ${hasFilter ? '<button type="button" class="lnk" data-a="fh-reset-filters">Clear filters</button>' : ''}
+  </div>`;
+  const items = filtered.slice().reverse().slice(0, 20).map(formatSessionEntry).join('');
+  const listMarkup = filtered.length
+    ? `<ol class="fh-list">${items}</ol>`
+    : '<p class="mut" style="margin:8px 0 12px">No sessions match the selected filters.</p>';
+  const clearControls = S._fhcf
+    ? `<div class="row fh-confirm" role="group" aria-label="Confirm clearing session history">
+        <span class="mut">Clear all ${stats.allEntries} recorded sessions?</span>
+        <button type="button" class="b c fh-clear" id="fh-confirm-btn" data-a="fh-confirm-clear">Confirm clear</button>
+        <button type="button" class="b o fh-clear" data-a="fh-cancel-clear">Cancel</button>
+      </div>`
+    : `<button type="button" class="b o fh-clear" id="fh-clear-btn" data-a="fh-clear">Clear history</button>`;
+  return `${header}
+    <p class="mut" style="margin:12px 0 8px">Completed: ${stats.totalSessions} · ${stats.totalMinutes} min focused (Today: ${stats.todaySessions} · ${stats.todayMinutes} min)${stats.interruptedSessions ? ` · ${stats.interruptedSessions} interrupted/cancelled` : ''}</p>
+    ${filters}
+    ${listMarkup}
+    ${clearControls}`;
+}
+
+function focusSettingsInner() {
+  const p = normalizePomodoroSettings(S.pomodoro);
+  const focusVal = activeFocusMinutes();
+  const perm = getNotificationStatus();
+  const notifyControl = perm === 'unsupported'
+    ? '<p class="mut fh-note">Browser notifications are not supported here. In-app alerts stay active.</p>'
+    : perm === 'granted'
+      ? '<p class="mut fh-note">Browser notifications enabled ✓</p>'
+      : perm === 'denied'
+        ? '<p class="mut fh-note">Browser notifications blocked in browser settings. In-app alerts stay active.</p>'
+        : '<button type="button" class="b o" data-a="notify-perm" id="notify-perm-btn">Enable browser notifications</button>';
+  return `<summary>Customize timer</summary>
+    <form data-a="pomo-save" class="pomo-form" novalidate>
+      <p class="mut fh-note" id="pomo-hint">Whole minutes only. Focus: ${MIN_DURATION}–${MAX_FOCUS_MINUTES}, breaks: ${MIN_DURATION}–${MAX_BREAK_MINUTES}, interval: ${MIN_LONG_BREAK_INTERVAL}–${MAX_LONG_BREAK_INTERVAL} sessions.</p>
+      <div class="pomo-grid">
+        <label for="pm-focus">Focus (min)<input id="pm-focus" name="focusMinutes" type="number" inputmode="numeric" min="${MIN_DURATION}" max="${MAX_FOCUS_MINUTES}" step="1" value="${focusVal}" aria-describedby="pomo-hint pomo-error" required></label>
+        <label for="pm-short">Short break (min)<input id="pm-short" name="shortBreakMinutes" type="number" inputmode="numeric" min="${MIN_DURATION}" max="${MAX_BREAK_MINUTES}" step="1" value="${p.shortBreakMinutes}" aria-describedby="pomo-hint pomo-error" required></label>
+        <label for="pm-long">Long break (min)<input id="pm-long" name="longBreakMinutes" type="number" inputmode="numeric" min="${MIN_DURATION}" max="${MAX_BREAK_MINUTES}" step="1" value="${p.longBreakMinutes}" aria-describedby="pomo-hint pomo-error" required></label>
+        <label for="pm-interval">Long break after<input id="pm-interval" name="longBreakInterval" type="number" inputmode="numeric" min="${MIN_LONG_BREAK_INTERVAL}" max="${MAX_LONG_BREAK_INTERVAL}" step="1" value="${p.longBreakInterval}" aria-describedby="pomo-hint pomo-error" required></label>
+      </div>
+      <label class="sw"><input type="checkbox" name="sound" ${p.sound ? 'checked' : ''}> Gentle sound alert on completion</label>
+      <div class="row" style="margin-top:4px">${notifyControl}</div>
+      <div id="pomo-error" role="alert" class="pomo-err"></div>
+      <div class="row" style="margin-top:8px">
+        <button class="b" type="submit">Save durations</button>
+        <button class="b o" type="button" data-a="pomo-reset">Reset defaults</button>
+      </div>
+    </form>`;
+}
+
+function playCompletionTone() {
+  if (!S.pomodoro?.sound) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 523.25;
+    gain.gain.value = 0.08;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.35);
+    osc.onended = () => ctx.close?.();
+  } catch { /* Ignore audio errors in restricted environments. */ }
+}
+
+function notifyCompletion(message) {
+  say(message);
+  const msgEl = $('#fm');
+  if (msgEl) {
+    msgEl.textContent = message;
+    msgEl.classList.add('fm-done');
+  }
+  playCompletionTone();
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification('Sprout', { body: message });
+    }
+  } catch { /* Ignore notification errors in unsupported contexts. */ }
+}
+
 function saveTask(form) {
   const data = new FormData(form);
   const editing = form.dataset.a === 'save';
@@ -273,6 +521,9 @@ function saveTask(form) {
   let task = previous ? { ...previous } : { id: freshId(), done: false, m: 25 };
   task.t = title;
   task.s = data.get('s').trim() || 'General';
+    const notes = (data.get('notes') || '').trim();
+  if (notes) task.notes = notes;
+  else delete task.notes;
   if (editing) {
     task.m = Math.min(180, Math.max(5, parseInt(data.get('m'), 10) || 25));
     task.tiny = data.get('tiny').trim() || 'Start with just 10 minutes';
@@ -312,7 +563,25 @@ function saveTask(form) {
         ? 'Choose a valid deadline on or after ' + displayDate(task.scheduledFor) + ' or clear it.'
         : 'Choose a valid deadline or clear it.');
   }
-  if (editing) S.tasks[S.tasks.indexOf(previous)] = task;
+  if (editing) {
+    const oldKey = subjectKey(previous.s);
+    const newKey = subjectKey(task.s);
+
+    const oldStillUsed = S.subs.some(s => subjectKey(s) === oldKey)
+        || S.tasks.some(t => t !== previous && subjectKey(t.s) === oldKey);
+
+    const newAlreadyUsed = S.subs.some(s => subjectKey(s) === newKey)
+        || S.tasks.some(t => t !== previous && subjectKey(t.s) === newKey);
+
+    if (oldKey !== newKey && !oldStillUsed && !newAlreadyUsed
+        && !validColor(S.subjectColors[newKey])) {
+        S.subjectColors = {
+            ...S.subjectColors,
+            [newKey]: subjectColor(previous.s)
+        };
+    }
+}
+if (editing) S.tasks[S.tasks.indexOf(previous)] = task;
   else S.tasks.push(task);
   S._ed = null;
   save();
@@ -336,14 +605,46 @@ return `<div class="${e==='low'?'low':''}"><div class="row" style="justify-conte
 ${a.length&&dn===a.length?'<div class="card" style="margin-top:20px"><h3>Today’s goal complete 🌸</h3><p class="mut" style="margin:0">Your plant is in full bloom. Rest well.</p></div>':''}
 <p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…"><button class="b o" type="submit">Add</button></form>`:''}</div>
 <aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${studyRecommendations(plan.rows.map(row => row.task),S.completionHistory,S.hist).map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
-${a.length?`<div class="card"><h3>${e==='low'?'One 10-minute step':'Focus block'}</h3><p class="mut">${e==='low'?'Just ten minutes. You can stop whenever.':'A 25-minute timer with a break button.'}</p><a class="b" href="#/focus">Start ${EN[e].m}-min focus</a></div>`:''}
+${a.length?`<div class="card"><h3>${e==='low'&&!S.pomodoro?.customized?'One 10-minute step':'Focus block'}</h3><p class="mut">${e==='low'&&!S.pomodoro?.customized?'Just ten minutes. You can stop whenever.':'A customizable Pomodoro timer with breaks and session history.'}</p><a class="b" href="#/focus">Start ${activeFocusMinutes()}-min focus</a></div>`:''}
 ${e==='great'?`<div class="card ne"><h3>Stretch goal ✨</h3><p class="mut" style="margin:0">Explain one concept out loud in 5 minutes, no notes.</p></div><div class="card ne"><h3>🔥 ${S.streak||1}-day streak</h3><p class="mut" style="margin:0">Low days count too. Showing up is the point.</p></div>`:''}</aside></div></div>`},
-focus:()=>`<div class="fs"><div><p id="mode" class="mut" style="font-size:1.25rem;font-weight:500">Focus time</p><div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="var(--sage)" stroke-width="10"/><circle id="rg" cx="100" cy="100" r="90" fill="none" stroke="var(--btn)" stroke-width="10" stroke-linecap="round" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg><div class="in"><div class="tm" id="tm">--:--</div></div></div><p id="fm" class="mut" style="min-height:1.6em;margin-top:24px"></p><div class="row" style="justify-content:center"><button class="b" id="pb" data-a="pause">Pause</button><button class="b o" id="bb" data-a="brk">I need a break</button><a class="b o" href="#/today">Finish</a></div><p class="row" style="justify-content:center;margin-top:24px"><button class="lnk" data-a="ap">Accessibility</button></p></div></div>`,
-insights:()=>{const H=S.hist;if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>`;
+focus:()=>`<div class="fs"><div class="fs-inner">
+<div class="row pomo-modes" role="group" aria-label="Timer mode">
+  <button type="button" class="chip" data-a="tmode" data-v="focus" aria-pressed="true">Focus</button>
+  <button type="button" class="chip" data-a="tmode" data-v="shortBreak" aria-pressed="false">Short break</button>
+  <button type="button" class="chip" data-a="tmode" data-v="longBreak" aria-pressed="false">Long break</button>
+</div>
+<p id="mode" class="mut" style="font-size:1.25rem;font-weight:500">Focus time</p>
+<div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="var(--sage)" stroke-width="10"/><circle id="rg" cx="100" cy="100" r="90" fill="none" stroke="var(--btn)" stroke-width="10" stroke-linecap="round" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg><div class="in"><div class="tm" id="tm" role="timer" aria-live="off">--:--</div></div></div>
+<p id="fstats" class="mut fh-stats"></p>
+<p id="fm" class="mut" role="status" aria-live="polite" style="min-height:1.6em;margin-top:12px"></p>
+<div class="row fs-actions" style="justify-content:center">
+  <button class="b" id="pb" data-a="pause">Pause</button>
+  <button class="b o" id="rb" data-a="treset">Reset</button>
+  <button class="b o" id="bb" data-a="brk">I need a break</button>
+  <a class="b o" id="fb" data-a="tfinish" href="#/today">Finish</a>
+</div>
+<div class="fs-panels">
+  <details class="card fs-panel" id="timer-settings">${focusSettingsInner()}</details>
+  <details class="card fs-panel" id="focus-history">${focusHistoryInner()}</details>
+</div>
+<p class="row" style="justify-content:center;margin-top:16px"><button class="lnk" data-a="ap">Accessibility</button></p>
+</div></div>`,
+insights:()=>{const H=S.hist;
+const focusCard = (() => {
+  const list = Array.isArray(S.focusHistory) ? S.focusHistory : [];
+  if (!list.length) return '';
+  const stats = summarizeFocusHistory(list, day);
+  return `<div class="card" style="margin-top:24px" id="insights-focus">
+    <h2 style="font-size:1.25rem">Focus sessions</h2>
+    <p class="mut">${stats.totalSessions} ${stats.totalSessions === 1 ? 'session' : 'sessions'} completed · ${stats.totalMinutes} total minutes focused (Today: ${stats.todaySessions} · ${stats.todayMinutes} min).</p>
+    <ol class="fh-list">${list.slice().reverse().slice(0, 10).map(entry => `<li><b>${entry.durationMinutes}-min focus</b> · <span class="mut">${esc(displaySessionTime(entry.completedAt))}</span></li>`).join('')}</ol>
+  </div>`;
+})();
+if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${focusCard}`;
 const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
-return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>`},
+return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${focusCard}`},
 plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
-const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
+const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
 return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut" style="font-size:1.25rem">Add, edit and reorder your own tasks. Today recommends 2 tasks on Low days and 4 on Okay days. Reordering here keeps your own list separate.</p>
 <form class="card single-task" data-a="single">
   <h2>Add a task</h2>
@@ -368,17 +669,87 @@ let T={on:false},lastStage=0;
 const NAVL=[['today','Today'],['plan','My tasks'],['checkin','Check-in'],['insights','Insights'],['design','Design notes']];
 function draw(keep){reconcileDay();const r=location.hash.replace('#/','').split('?')[0];let v=V[r]?r:'';if((v==='today'||v==='focus')&&!S.energy){location.replace('#/checkin');return}
 const id=keep&&document.activeElement&&document.activeElement.id;clearInterval(T.iv);
-if(v==='focus'){if(!T.on)T=newFocusTimer(EN[S.energy].m)}else T={on:false};
+if(v==='focus'){
+  if(!T.on){
+    const restored=sanitizeActiveTimer(S.activeTimer);
+    if(restored){
+      T=restored;
+    }else{
+      const opts=activePomodoroOptions();
+      T=newFocusTimer(opts.focusMinutes,{...opts,nowMs:Date.now()});
+    }
+    persistActiveTimer();
+  }
+}else{
+  T={on:false};
+}
 $('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
 if (draft && $('#nt')) $('#nt').value = draft;
 if(v==='today')S._ls=stage();
-if(v==='focus'){paint();T.iv=setInterval(tick,1000);say('Focus timer started')}
+if(v==='focus'){
+  if(T.run)T=syncTimer(T,Date.now());
+  paint();
+  if(T.left===0&&!T.recorded){
+    tickCompletion();
+  }else if(T.run){
+    T.iv=setInterval(tick,1000);
+    say('Focus timer active');
+  }else{
+    say('Focus timer paused');
+  }
+  persistActiveTimer();
+}
 if(keep){const el=id&&document.getElementById(id);el&&el.focus()}else{window.scrollTo(0,0);$('#main').focus({preventScroll:true})}}
 const fmt=formatTime;
-function paint(){$('#tm').textContent=fmt(T.left);$('#rg').style.strokeDashoffset=565.5*(1-T.left/T.total);$('#pb').textContent=T.run?'Pause':'Resume';$('#mode').textContent=T.mode==='focus'?'Focus time':'Break time';$('#bb').textContent=T.mode==='focus'?'I need a break':'Back to focus'}
-function tick(){if(!T.run)return;T=advanceTimer(T);if(T.left===0){const m=T.mode==='focus'?'Focus session complete. Nice work.':'Break over. Ready when you are.';say(m);$('#fm').textContent=m}else if(T.left%60===0)say(Math.floor(T.left/60)+' minutes left');paint()}
+function paint(){
+  const tm=$('#tm');
+  if(!tm)return;
+  tm.textContent=fmt(T.left);
+  $('#rg').style.strokeDashoffset=565.5*(1-(T.total?T.left/T.total:0));
+  $('#pb').textContent=T.run?'Pause':T.left===0?'Restart':'Resume';
+  const modeLabel=T.mode==='focus'?'Focus time':T.breakType==='long'?'Long break':'Short break';
+  $('#mode').textContent=modeLabel;
+  $('#bb').textContent=T.mode==='focus'
+    ?(recommendedBreakType(T)==='long'?'Take long break':'I need a break')
+    :'Back to focus';
+  const activeMode=T.mode==='focus'?'focus':T.breakType==='long'?'longBreak':'shortBreak';
+  for(const btn of document.querySelectorAll('[data-a="tmode"]')){
+    btn.setAttribute('aria-pressed',String(btn.dataset.v===activeMode));
+  }
+  const fstats=$('#fstats');
+  if(fstats)fstats.textContent=focusStatsText();
+}
+let lastAnnouncedMinute = null;
+function tickCompletion(){
+  if(T.mode==='focus'){
+    recordSessionIfNeeded('completed');
+    const nextKind=recommendedBreakType(T);
+    const nextMins=Math.round((nextKind==='long'?T.longBreak:T.shortBreak)/60);
+    notifyCompletion(`Focus session complete. Nice work! Ready for a ${nextMins}-minute ${nextKind} break?`);
+  }else{
+    notifyCompletion('Break over. Ready when you are.');
+  }
+  clearInterval(T.iv);
+  persistActiveTimer();
+  paint();
+}
+function tick(){
+  if(!T.run)return;
+  T=syncTimer(T,Date.now());
+  if(T.left===0){
+    lastAnnouncedMinute=null;
+    tickCompletion();
+    return;
+  }
+  const mins=Math.floor(T.left/60);
+  if(T.left%60===0&&mins>0&&lastAnnouncedMinute!==mins){
+    lastAnnouncedMinute=mins;
+    say(mins+' minutes left');
+  }
+  paint();
+}
 function leaves(x,y){if(rm())return;for(let i=0;i<9;i++){const l=document.createElement('span');l.className='leaf';l.style.cssText=`left:${x}px;top:${y}px;--dx:${(Math.random()-.5)*180}px;--dy:${-40-Math.random()*120}px`;document.body.appendChild(l);setTimeout(()=>l.remove(),950)}}
 function panel(){const s=S.set,sw=(k,l)=>`<label class="sw"><input type="checkbox" data-set="${k}" ${s[k]?'checked':''}> ${l}</label>`;$('#apb').innerHTML=sw('dys','Dyslexia-friendly text and spacing')+sw('hc','High contrast')+sw('rm','Reduce motion')+sw('calm','Calm mode (hide non-essential UI)')+`<label class="f" for="sz" style="margin-top:12px">Text size: <span id="szv">${s.size}</span>px</label><input id="sz" type="range" min="14" max="24" step="1" value="${s.size}" data-set="size" style="width:100%;min-height:44px;accent-color:var(--btn)"><label class="f" for="th" style="margin-top:12px">Theme</label><select id="th" data-set="theme">${['auto','light','dark'].map(t=>`<option value="${t}" ${s.theme===t?'selected':''}>${t[0].toUpperCase()+t.slice(1)}</option>`).join('')}</select>`}
 function freshId() {
@@ -402,6 +773,13 @@ else if(a==='clearDeadline'){
   field.dispatchEvent(new Event('change', { bubbles: true }));
   field.focus();
 }
+
+else if(a==='clearNote'){
+  const field = b.form.elements.notes;
+  field.value = '';
+  field.focus();
+}
+
 else if(a==='more'){
   expanded = !expanded;
   draw(true);
@@ -448,8 +826,132 @@ else if(a==='time'){S.time=v;save();draw(true)}
 else if(a==='next'){const n=$('#nm');if(n)S.name=n.value.trim();if((S._ob||0)<2){S._ob=(S._ob||0)+1;draw()}else{S._ob=0;save();location.hash=S.tasks.length?'#/checkin':'#/plan'}}
 else if(a==='back'){const n=$('#nm');if(n)S.name=n.value.trim();S._ob--;draw()}
 else if(a==='skip'){S._ob=0}
-else if(a==='pause'){T=pauseOrResume(T);say(T.run?'Timer resumed':'Timer paused');paint()}
-else if(a==='brk'){const wasFocus=T.mode==='focus';T=switchTimerMode(T);say(wasFocus?'Break started. Five minutes.':'Back to focus.');$('#fm').textContent='';paint()}});
+else if(a==='pause'){
+  if(T.left===0){
+    T={...resetTimer(T,Date.now()),run:true};
+    T.endsAt=Date.now()+T.left*1000;
+    lastAnnouncedMinute=null;
+    clearInterval(T.iv);
+    T.iv=setInterval(tick,1000);
+    const fm=$('#fm');if(fm){fm.textContent='';fm.classList.remove('fm-done')}
+    say('Timer restarted');
+  }else{
+    T=pauseOrResume(T,Date.now());
+    clearInterval(T.iv);
+    if(T.run)T.iv=setInterval(tick,1000);
+    say(T.run?'Timer resumed':'Timer paused');
+  }
+  persistActiveTimer();
+  paint();
+}
+else if(a==='treset'){
+  if(T.mode==='focus'&&!T.recorded&&elapsedSessionSeconds(T)>=1){
+    recordSessionIfNeeded('cancelled');
+  }
+  clearInterval(T.iv);
+  T=resetTimer(T,Date.now());
+  lastAnnouncedMinute=null;
+  persistActiveTimer();
+  const fm=$('#fm');if(fm){fm.textContent='';fm.classList.remove('fm-done')}
+  say('Timer reset');
+  paint();
+}
+else if(a==='tfinish'){
+  if(T.on&&T.run)T=syncTimer(T,Date.now());
+  if(T.mode==='focus'&&!T.recorded){
+    if(T.left===0)recordSessionIfNeeded('completed');
+    else if(elapsedSessionSeconds(T)>=1)recordSessionIfNeeded('interrupted');
+  }
+  clearInterval(T.iv);
+  T={on:false};
+  S.activeTimer=null;
+  save();
+}
+else if(a==='tmode'){
+  if(T.on&&T.run)T=syncTimer(T,Date.now());
+  if(T.mode==='focus'&&v!=='focus'&&!T.recorded&&elapsedSessionSeconds(T)>=1){
+    recordSessionIfNeeded(T.left===0?'completed':'interrupted');
+  }
+  clearInterval(T.iv);
+  T=switchTimerMode(T,v,Date.now());
+  lastAnnouncedMinute=null;
+  T.iv=setInterval(tick,1000);
+  persistActiveTimer();
+  const fm=$('#fm');if(fm){fm.textContent='';fm.classList.remove('fm-done')}
+  const label=v==='focus'?'Focus timer started':v==='longBreak'?'Long break started':'Short break started';
+  say(label);
+  paint();
+}
+else if(a==='brk'){
+  if(T.on&&T.run)T=syncTimer(T,Date.now());
+  const wasFocus=T.mode==='focus';
+  if(wasFocus&&!T.recorded&&elapsedSessionSeconds(T)>=1){
+    recordSessionIfNeeded(T.left===0?'completed':'interrupted');
+  }
+  clearInterval(T.iv);
+  T=switchTimerMode(T,undefined,Date.now());
+  lastAnnouncedMinute=null;
+  T.iv=setInterval(tick,1000);
+  persistActiveTimer();
+  const fm=$('#fm');if(fm){fm.textContent='';fm.classList.remove('fm-done')}
+  const mins=Math.round(T.total/60);
+  say(wasFocus?`${T.breakType==='long'?'Long':'Short'} break started. ${mins} minutes.`:'Back to focus.');
+  paint();
+}
+else if(a==='pomo-reset'){
+  S.pomodoro={...DEFAULT_POMODORO};
+  if(T.on){
+    T=applyTimerDurations(T,activePomodoroOptions(),Date.now());
+    persistActiveTimer();
+  }else{
+    save();
+  }
+  const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
+  const fm=$('#fm');if(fm){fm.textContent='Timer durations reset to defaults.';fm.classList.remove('fm-done')}
+  say('Timer durations reset to defaults');
+  paint();
+}
+else if(a==='fh-clear'){
+  S._fhcf=true;
+  const fh=$('#focus-history');if(fh)fh.innerHTML=focusHistoryInner();
+  $('#fh-confirm-btn')?.focus();
+  say('Confirm clearing all focus session history');
+}
+else if(a==='fh-confirm-clear'){
+  S.focusHistory=[];
+  S._fhcf=false;
+  fhFilter={date:'',duration:'all',status:'all'};
+  save();
+  const fh=$('#focus-history');if(fh)fh.innerHTML=focusHistoryInner();
+  const fstats=$('#fstats');if(fstats)fstats.textContent=focusStatsText();
+  say('Focus session history cleared');
+}
+else if(a==='fh-cancel-clear'){
+  S._fhcf=false;
+  const fh=$('#focus-history');if(fh)fh.innerHTML=focusHistoryInner();
+  $('#fh-clear-btn')?.focus();
+  say('Cancelled clearing history');
+}
+else if(a==='fh-reset-filters'){
+  fhFilter={date:'',duration:'all',status:'all'};
+  const fh=$('#focus-history');if(fh)fh.innerHTML=focusHistoryInner();
+  $('#fh-date')?.focus();
+  say('Session history filters cleared');
+}
+else if(a==='notify-perm'){
+  if(getNotificationStatus()==='unsupported'||!Notification.requestPermission)return;
+  try{
+    Promise.resolve(Notification.requestPermission()).then(permission=>{
+      const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
+      say(permission==='granted'?'Browser notifications enabled':'Browser notifications not enabled');
+    }).catch(()=>{
+      const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
+      say('Browser notifications not enabled. In-app alerts remain active.');
+    });
+  }catch{
+    say('Browser notifications not enabled. In-app alerts remain active.');
+  }
+}});
 document.addEventListener('change', e => {
   const input = e.target;
   if (input.hasAttribute('data-subject-color')) {
@@ -467,6 +969,13 @@ document.addEventListener('change', e => {
       $('#recurring-history').open = open;
     }
     say('Subject color updated');
+    return;
+  }
+  if (input.dataset.fh) {
+    fhFilter = { ...fhFilter, [input.dataset.fh]: input.value };
+    const fh = $('#focus-history');
+    if (fh) fh.innerHTML = focusHistoryInner();
+    document.getElementById('fh-' + input.dataset.fh)?.focus();
     return;
   }
   if (input.name === 'frequency') {
@@ -501,6 +1010,37 @@ document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,a=f.d
 if(a==='add'){const n=parse($('#nt').value);if(!n.length)return;S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')}
 else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){say('Type at least one task, one per line');$('#bk').focus();return}S.tasks.push(...n);save();draw(true);say(n.length+' tasks added')}
 else if(a==='save'||a==='single') saveTask(f);
+else if(a==='pomo-save'){
+  const errEl=f.querySelector('#pomo-error');
+  const setErr=(field,msg)=>{if(errEl)errEl.textContent=msg;field?.setAttribute('aria-invalid','true');field?.focus()};
+  for(const el of f.querySelectorAll('[aria-invalid]'))el.removeAttribute('aria-invalid');
+  if(errEl)errEl.textContent='';
+  const check=(name,min,max,label)=>{
+    const el=f.elements[name];
+    const res=validateDurationInput(el.value,min,max,label);
+    if(res.error){setErr(el,res.error);return null}
+    return res.value;
+  };
+  const focusMinutes=check('focusMinutes',MIN_DURATION,MAX_FOCUS_MINUTES,'Focus duration');
+  if(focusMinutes===null)return;
+  const shortBreakMinutes=check('shortBreakMinutes',MIN_DURATION,MAX_BREAK_MINUTES,'Short break duration');
+  if(shortBreakMinutes===null)return;
+  const longBreakMinutes=check('longBreakMinutes',MIN_DURATION,MAX_BREAK_MINUTES,'Long break duration');
+  if(longBreakMinutes===null)return;
+  const longBreakInterval=check('longBreakInterval',MIN_LONG_BREAK_INTERVAL,MAX_LONG_BREAK_INTERVAL,'Long break interval');
+  if(longBreakInterval===null)return;
+  const sound=Boolean(f.elements.sound?.checked);
+  S.pomodoro=normalizePomodoroSettings({focusMinutes,shortBreakMinutes,longBreakMinutes,longBreakInterval,sound,customized:true});
+  if(T.on){
+    T=applyTimerDurations(T,activePomodoroOptions(),Date.now());
+    persistActiveTimer();
+  }else{
+    save();
+  }
+  const fm=$('#fm');if(fm){fm.textContent=`Timer updated: ${focusMinutes}m focus / ${shortBreakMinutes}m short / ${longBreakMinutes}m long.`;fm.classList.remove('fm-done')}
+  say('Timer durations saved');
+  paint();
+}
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&T.on&&!$('#ap').open)location.hash='#/today'});
 addEventListener('pageshow', watchMidnight);
@@ -509,5 +1049,98 @@ document.addEventListener('visibilitychange', () => {
 });
 watchMidnight();
 addEventListener('hashchange',()=>draw());
-S._ed=null;S._cf=false;apply();$('#main').innerHTML='<p role="status" class="mut" style="text-align:center;padding:96px 0"><span aria-hidden="true" style="font-size:3rem;display:block">🌱</span>Planting your garden…</p>';
+S._ed=null;S._cf=false;S._fhcf=false;apply();$('#main').innerHTML='<p role="status" class="mut" style="text-align:center;padding:96px 0"><span aria-hidden="true" style="font-size:3rem;display:block">🌱</span>Planting your garden…</p>';
 setTimeout(()=>draw(),rm()?0:400);
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('#reset-subject-colors')) return;
+  S.subjectColors = {};
+  for (const input of document.querySelectorAll('[data-subject-color]')) {
+    input.value = subjectColor(input.dataset.subjectColor);
+  }
+  save();
+  for (const row of document.querySelectorAll('[data-summary]')) {
+    row.innerHTML = planSummary(S.tasks[row.dataset.summary]);
+  }
+  const history = $('#recurring-history');
+  if (history) {
+    const open = history.open;
+    history.outerHTML = completionLog();
+    $('#recurring-history').open = open;
+  }
+  say('Default subject colors restored');
+});
+document.addEventListener('change', e => {
+  const input = e.target;
+  if (input.hasAttribute('data-subject-hex')) {
+    const key = input.dataset.subjectHex;
+    if (!validColor(input.value)) {
+      input.setAttribute('aria-invalid', 'true');
+      const item = input.closest('.subject-color-item');
+if (item && !item.querySelector('.subject-color-error')) {
+    const message = document.createElement('p');
+    message.className = 'subject-color-error';
+    message.id = 'color-error-' + Array.from(document.querySelectorAll('[data-subject-hex]')).indexOf(input);
+    message.setAttribute('role', 'alert');
+    message.textContent = 'Enter a valid HEX color, e.g. #2563eb.';
+    item.appendChild(message);
+    input.setAttribute('aria-describedby', message.id);
+}
+say('Invalid color. Enter a six-digit HEX color.');
+      return;
+    }
+    input.removeAttribute('aria-invalid');
+    const picker = [...document.querySelectorAll('[data-subject-color]')]
+      .find(el => el.dataset.subjectColor === key);
+    if (picker) {
+      picker.value = input.value.toLowerCase();
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+  if (input.hasAttribute('data-subject-color')) {
+    const hex = [...document.querySelectorAll('[data-subject-hex]')]
+      .find(el => el.dataset.subjectHex === input.dataset.subjectColor);
+    if (hex) {
+      hex.value = input.value;
+      hex.removeAttribute('aria-invalid');
+    }
+  }
+});
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('#reset-subject-colors')) return;
+  for (const input of document.querySelectorAll('[data-subject-hex]')) {
+    input.value = subjectColor(input.dataset.subjectHex);
+    input.removeAttribute('aria-invalid');
+  }
+});
+
+function clearSubjectColorError(input) {
+    if (!input) return;
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+    input.closest('.subject-color-item')
+        ?.querySelector('.subject-color-error')?.remove();
+}
+
+document.addEventListener('change', e => {
+    const input = e.target;
+
+    if (input.hasAttribute('data-subject-hex')
+        && validColor(input.value)) {
+        clearSubjectColorError(input);
+    }
+
+    if (input.hasAttribute('data-subject-color')) {
+        const hex = [...document.querySelectorAll('[data-subject-hex]')]
+            .find(el => el.dataset.subjectHex === input.dataset.subjectColor);
+        clearSubjectColorError(hex);
+    }
+});
+
+document.addEventListener('click', e => {
+    if (!e.target.closest('#reset-subject-colors')) return;
+
+    document.querySelectorAll('[data-subject-hex]')
+        .forEach(clearSubjectColorError);
+});

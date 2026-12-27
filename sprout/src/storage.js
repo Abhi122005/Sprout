@@ -1,5 +1,6 @@
 import { calendar, nextOccurrence, occurrenceKey, taskDeadline } from './recurrence.js';
 import { cleanOrder, taskPriority } from './prioritization.js';
+import { normalizePomodoroSettings, sanitizeActiveTimer, sanitizeFocusHistory } from './focus-timer.js';
 
 export const STORAGE_KEY = 'sprout.v1';
 
@@ -50,9 +51,31 @@ export function loadState(storage, defaults, key = STORAGE_KEY) {
     }
     if ('recommendationOrder' in restored)
       restored.recommendationOrder = cleanOrder(restored.tasks || [], restored.recommendationOrder);
+    if ('focusHistory' in defaults || 'focusHistory' in restored)
+      restored.focusHistory = sanitizeFocusHistory(restored.focusHistory);
+    if ('activeTimer' in defaults || 'activeTimer' in restored)
+      restored.activeTimer = sanitizeActiveTimer(restored.activeTimer);
     const settings = restored.set && typeof restored.set === 'object' && !Array.isArray(restored.set)
       ? restored.set : {};
-    return { ...defaults, ...restored, set: { ...defaults.set, ...settings } };
+    const merged = { ...defaults, ...restored, set: { ...defaults.set, ...settings } };
+    if ('pomodoro' in defaults || 'pomodoro' in restored)
+      merged.pomodoro = normalizePomodoroSettings(restored.pomodoro, defaults.pomodoro);
+    if ('subjectColors' in defaults || 'subjectColors' in restored) {
+      const colors = restored.subjectColors;
+      merged.subjectColors = Object.fromEntries(
+        Object.entries(
+          colors && typeof colors === 'object' && !Array.isArray(colors)
+            ? colors : {}
+        ).filter(([key, value]) =>
+          key.trim() &&
+          typeof value === 'string' &&
+          /^#[0-9a-f]{6}$/i.test(value)
+        ).map(([key, value]) =>
+          [key.trim().toLowerCase(), value.toLowerCase()]
+        )
+      );
+    }
+    return merged;
   } catch {
     return structuredClone(defaults);
   }
