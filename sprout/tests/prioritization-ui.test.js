@@ -42,8 +42,7 @@ async function mount(tasks, level = 'great', route = 'today') {
   vi.advanceTimersByTime(1);
 }
 beforeEach(() => {
-  vi.useFakeTimers();
-  vi.setSystemTime(new Date(2026, 11, 25, 10));
+  vi.useFakeTimers({ now: new Date(2026, 11, 25, 10) });
   vi.stubGlobal('matchMedia', () => ({ matches: true }));
   vi.stubGlobal('scrollTo', vi.fn());
 });
