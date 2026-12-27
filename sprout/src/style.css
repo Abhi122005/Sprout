@@ -123,3 +123,98 @@ code{background:var(--sage);padding:1px 6px;border-radius:6px}
 .today-list button { min-width: 44px; font-size: 1.25rem }
 .today-list button:disabled { opacity: .45; cursor: default }
 #more-tasks { margin: 12px 0; max-width: 100%; white-space: normal }
+
+/* Subject colors supplement readable subject names, never replace them. */
+.subject-dot {
+  display: inline-block; width: .85em; height: .85em; margin-inline-end: .45em;
+  border-radius: 50%; background: var(--subject-color); border: 1px solid var(--ink);
+  vertical-align: baseline;
+}
+.subject-colors { margin-top: 24px }
+.subject-colors h2 { font-size: 1.25rem }
+.subject-color-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px }
+.subject-color-grid label { display: flex; align-items: center; gap: 10px; min-height: 44px; overflow-wrap: anywhere }
+.subject-color-grid input[type=color] { width: 48px; height: 44px; flex: none; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer }
+
+/* Accessible subject color controls */
+.subject-dot {
+  width: 1em;
+  height: 1em;
+  border: 2px solid var(--ink);
+}
+
+.subject-color-grid input:focus-visible,
+#reset-subject-colors:focus-visible {
+  outline: 3px solid var(--coral);
+  outline-offset: 4px;
+}
+
+.subject-color-grid input[type=color] {
+  border: 2px solid var(--ink);
+}
+
+.subject-color-grid input[type=text] {
+  width: 100%;
+  min-height: 44px;
+  font-family: monospace;
+}
+
+#reset-subject-colors {
+  margin-bottom: 16px;
+}
+
+.subject-color-grid label {
+  flex-wrap: wrap;
+}
+
+@media (forced-colors: active) {
+  .subject-dot {
+    border: 2px solid CanvasText;
+  }
+}
+/* Accessible subject color controls */
+.subject-color-item {
+  display: grid;
+  grid-template-rows: auto auto;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.subject-color-item label {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+  min-width: 0;
+  min-height: 48px;
+}
+
+.subject-color-item label span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.subject-color-item input[type="color"] {
+  flex-shrink: 0;
+}
+
+.subject-color-item input[type="text"] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.subject-color-item input[aria-invalid="true"] {
+  border: 2px solid var(--coral);
+}
+
+.subject-color-error {
+  color: var(--ink);
+  font-size: 0.875rem;
+  line-height: 1.4;
+  margin: 0;
+  padding-left: 8px;
+  border-left: 3px solid var(--coral);
+  overflow-wrap: anywhere;
+}
