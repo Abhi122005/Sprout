@@ -12,6 +12,7 @@ import {
   syncTimer, elapsedSessionSeconds, recordFocusSession, sanitizeActiveTimer,
   filterFocusHistory, summarizeFocusHistory, formatTime,
 } from "./focus-timer.js";
+import { MAX_REMIND_MINUTES, normalizeReminder, trackFocus, shouldRemind, dismissReminder } from "./break-reminder.js";
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const KEY='sprout.v1',DEF={
   set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},
@@ -453,6 +454,9 @@ function focusSettingsInner() {
         ? '<p class="mut fh-note">Browser notifications blocked in browser settings. In-app alerts stay active.</p>'
         : '<button type="button" class="b o" data-a="notify-perm" id="notify-perm-btn">Enable browser notifications</button>';
   return `<summary>Customize timer</summary>
+    <div class="pomo-grid">
+      <label for="br-after">Remind me to take a break after (min of focus)<input id="br-after" type="number" min="1" max="${MAX_REMIND_MINUTES}" step="1" data-br value="${normalizeReminder(S.breakReminder).after}"></label>
+    </div>
     <form data-a="pomo-save" class="pomo-form" novalidate>
       <p class="mut fh-note" id="pomo-hint">Whole minutes only. Focus: ${MIN_DURATION}–${MAX_FOCUS_MINUTES}, breaks: ${MIN_DURATION}–${MAX_BREAK_MINUTES}, interval: ${MIN_LONG_BREAK_INTERVAL}–${MAX_LONG_BREAK_INTERVAL} sessions.</p>
       <div class="pomo-grid">
@@ -617,6 +621,7 @@ focus:()=>`<div class="fs"><div class="fs-inner">
 <div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="var(--sage)" stroke-width="10"/><circle id="rg" cx="100" cy="100" r="90" fill="none" stroke="var(--btn)" stroke-width="10" stroke-linecap="round" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg><div class="in"><div class="tm" id="tm" role="timer" aria-live="off">--:--</div></div></div>
 <p id="fstats" class="mut fh-stats"></p>
 <p id="fm" class="mut" role="status" aria-live="polite" style="min-height:1.6em;margin-top:12px"></p>
+<div id="br" class="card" style="margin-bottom:16px" role="status" hidden></div>
 <div class="row fs-actions" style="justify-content:center">
   <button class="b" id="pb" data-a="pause">Pause</button>
   <button class="b o" id="rb" data-a="treset">Reset</button>
@@ -703,6 +708,16 @@ if(v==='focus'){
 }
 if(keep){const el=id&&document.getElementById(id);el&&el.focus()}else{window.scrollTo(0,0);$('#main').focus({preventScroll:true})}}
 const fmt=formatTime;
+function paintReminder(){
+  const box=$('#br');
+  if(!box)return;
+  const next=trackFocus(S.breakReminder,T,Date.now());
+  if(JSON.stringify(next)!==JSON.stringify(S.breakReminder)){S.breakReminder=next;save()}
+  const show=T.mode==='focus'&&shouldRemind(next);
+  if(show===!box.hidden)return; // only redraw on change, so it is announced once
+  box.hidden=!show;
+  box.innerHTML=show?`<p>You have focused for ${Math.floor(next.focused/60)} min. A ${recommendedBreakType(T)} break could help.</p><div class="row" style="justify-content:center"><button type="button" class="b" data-a="brk">Take a break</button><button type="button" class="b o" data-a="br-dismiss">Dismiss</button></div>`:'';
+}
 function paint(){
   const tm=$('#tm');
   if(!tm)return;
@@ -720,6 +735,7 @@ function paint(){
   }
   const fstats=$('#fstats');
   if(fstats)fstats.textContent=focusStatsText();
+  paintReminder();
 }
 let lastAnnouncedMinute = null;
 function tickCompletion(){
@@ -882,6 +898,12 @@ else if(a==='tmode'){
   say(label);
   paint();
 }
+else if(a==='br-dismiss'){
+  S.breakReminder=dismissReminder(S.breakReminder);
+  save();
+  paint();
+  $('#pb')?.focus();
+}
 else if(a==='brk'){
   if(T.on&&T.run)T=syncTimer(T,Date.now());
   const wasFocus=T.mode==='focus';
@@ -954,6 +976,13 @@ else if(a==='notify-perm'){
 }});
 document.addEventListener('change', e => {
   const input = e.target;
+  if (input.hasAttribute('data-br')) {
+    S.breakReminder = normalizeReminder({ ...S.breakReminder, after: Number(input.value) });
+    input.value = S.breakReminder.after;
+    save();
+    paint();
+    return;
+  }
   if (input.hasAttribute('data-subject-color')) {
     if (!validColor(input.value)) return;
     S.subjectColors = { ...S.subjectColors, [input.dataset.subjectColor]: input.value };
