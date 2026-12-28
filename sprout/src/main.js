@@ -4,6 +4,7 @@ import { taskDeadline, scheduleTask, removeSchedule, localDateKey, rollover, isD
 import { recordCompletion, studyRecommendations } from "./recommendations.js";
 import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask } from "./planner.js";
 import { loadState, saveState } from "./storage.js";
+import { initCloudSync } from "./account.js";
 import {
   DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
   MIN_LONG_BREAK_INTERVAL, MAX_LONG_BREAK_INTERVAL,
@@ -30,6 +31,31 @@ const KEY='sprout.v1',DEF={
   subjectColors:{}
 };
 let S=loadState(localStorage,DEF,KEY);
+// A redraw would throw away an open editor or a half-typed field.
+const hasDraft = () => Boolean($('#main .task-editor')) || [...document.querySelectorAll(
+  '#main input:is([type=text],[type=date],[type=number]):not([data-subject-hex]), #main textarea')]
+  .some(field => field.value !== field.defaultValue);
+const redraw = () => {
+  if (location.hash.split('?')[0] !== '#/focus' && !hasDraft()) draw(true);
+};
+const cloud = initCloudSync({
+  defaults: DEF,
+  getState: () => S,
+  isBusy: hasDraft,
+  applyState: doc => {
+    const next = { ...S, ...doc };
+    if (!saveState(localStorage, next, KEY)) return false;
+    S = next;
+    redraw();
+    return true;
+  },
+  // Another tab saved. Keep this tab's own screen state (the "_" fields).
+  reload: () => {
+    const ui = Object.fromEntries(Object.entries(S).filter(([name]) => name.startsWith('_')));
+    S = { ...loadState(localStorage, DEF, KEY), ...ui };
+    redraw();
+  },
+});
 const palette = ['#3976b8','#8b5ca8','#38845b','#b36b25','#b34f70','#237f86','#886b36','#635bc0','#a54b3c','#526b80'];
 const subjectKey = subject => String(subject || 'General').trim().toLowerCase() || 'general';
 const validColor = color => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
@@ -117,6 +143,7 @@ function subjectColorPanel() {
 function save(){
   if (S.recommendationOrder && day) S.recommendationOrder = todayPlan().order;
   if (!saveState(localStorage, S, KEY)) $('#err').hidden = false;
+  cloud.changed();
 }
 const SEED=[['Biology','Summarise Chapter 4','Read just the first page of Chapter 4'],['Maths','Practise 5 integration problems','Solve one worked example'],['History','Outline your essay introduction','Write one opening sentence'],['Physics','Review lab notes','Skim your lab notes once'],['English','Annotate the assigned poem','Underline three lines that stand out'],['Chemistry','Make 20 flashcards','Make 5 flashcards'],['CS','Debug assignment 3','Re-read the error message and note one clue']].map(x=>({s:x[0],t:x[1],tiny:x[2],done:false}));
 const HIST=[['Mon','Okay',4],['Tue','Great',7],['Wed','Low',2],['Thu','Okay',4],['Fri','Great',6],['Sat','Low',1],['Sun','Okay',3]].map(x=>({d:x[0],e:x[1],n:x[2]}));
@@ -1042,7 +1069,7 @@ else if(a==='pomo-save'){
   paint();
 }
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&T.on&&!$('#ap').open)location.hash='#/today'});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&T.on&&!$('dialog[open]'))location.hash='#/today'});
 addEventListener('pageshow', watchMidnight);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) watchMidnight();
