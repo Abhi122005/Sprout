@@ -939,10 +939,7 @@ const focusCard = (() => {
 })();
 if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${achievementSection()}${focusCard}`;
 const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
- feat/achievements
-return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${achievementSection()}${focusCard}`},
-
-return `<h1>Insights</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${focusCard}`},
+return `<h1>Insights</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${achievementSection()}${focusCard}`},
 
 plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
 const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required aria-describedby="edit-error"><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
@@ -1099,8 +1096,36 @@ const parse = txt => {
   const id = freshId();
   return parseTasks(txt, () => id);
 };
+
 function logDay(d){const k=localDateKey(d);S.hist=S.hist.filter(x=>x.k!==k);S.hist.push({k,d:d.toLocaleDateString('en-US',{weekday:'short'}),e:EN[S.energy].t,energyVerified:S.energyDate===k,n:shown().filter(x=>x.done).length});S.hist=S.hist.slice(-7)}
 function demo(){S.recommendationOrder=null;expanded=false;const firstId=freshId();S.completionHistory=[];S.demoMode=true;S.name=S.name||'Alex';S.subs=S.subs.length?S.subs:['Biology','Maths','Physics'];S.tasks=SEED.map((t,i)=>({...t,id:firstId+i}));S.hist=HIST;S.streak=4;S.energy=null;save();location.hash='#/checkin';draw()}
+
+let pendingUndo = null, undoTimer = null;
+
+function hideUndoToast() {
+  clearTimeout(undoTimer);
+  undoTimer = null;
+  pendingUndo = null;
+  const el = $('#undo-toast');
+  if (el) el.remove();
+}
+
+function showUndoToast(task, occurrence) {
+  hideUndoToast();
+  pendingUndo = { taskId: task.id, title: task.t, occurrenceKey: occurrence || '' };
+  const toast = document.createElement('div');
+  toast.id = 'undo-toast';
+  toast.className = 'undo-toast';
+  toast.setAttribute('role', 'status');
+  toast.innerHTML = `<span>Completed <b>${esc(task.t)}</b></span>
+    <div class="row" style="gap:8px">
+      <button type="button" class="b o" data-a="undo-tog">Undo</button>
+      <button type="button" class="lnk" data-a="undo-dismiss" aria-label="Dismiss notification">✕</button>
+    </div>`;
+  document.body.appendChild(toast);
+  undoTimer = setTimeout(hideUndoToast, 5000);
+}
+
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
 if(a==='demo')demo();
 else if(a==='fresh'){
@@ -1113,6 +1138,28 @@ else if(a==='fresh'){
   save();
   location.hash='#/onboard';
 }
+else if (a === 'undo-tog') {
+  if (!pendingUndo) return;
+  const { taskId, occurrenceKey: occKey } = pendingUndo;
+  hideUndoToast();
+  const now = new Date();
+  reconcileDay(now);
+  const task = S.tasks.find(item => item.id == taskId);
+  if (!task || !changeCompletion(task, false, occKey, now)) {
+    draw(true);
+    return;
+  }
+  logDay(now);
+  save();
+  const tasks = shown();
+  say(`Undid ${task.t}. ${tasks.filter(t => t.done).length} of ${tasks.length} tasks complete.`);
+  draw(true);
+}
+else if (a === 'undo-dismiss') {
+  hideUndoToast();
+}
+
+
 else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
 else if(a==='clearDeadline'){
   const field = b.form.elements.deadline;
@@ -1168,6 +1215,7 @@ else if(a==='ed'){S._ed=+v;draw(true);$('#e1').focus()}
 else if(a==='cx'){const id=S._ed;S._ed=null;draw(true);focusFirst('#ed'+id)}
 else if(a==='del'){const i=S.tasks.findIndex(x=>x.id==v),t=S.tasks[i];S.tasks=deleteTask(S.tasks,v);save();draw(true);const next=S.tasks[i]||S.tasks[i-1];focusFirst(next?'#ed'+next.id:'#tasks-title','#tasks-title');say('Deleted '+t.t)}
 else if(a==='rst'){
+  hideUndoToast();
   const now = new Date();
   reconcileDay(now);
   for (const task of S.tasks) {
@@ -1177,7 +1225,7 @@ else if(a==='rst'){
   if (S.energy && S.hist.some(entry => entry.k === day)) logDay(now);
   save();draw(true);say('Progress reset')
 }
-else if(a==='clr'){if(S._cf){S.tasks=[];S.recommendationOrder=null;expanded=false;S._cf=false;save();say('All tasks deleted')}else{S._cf=true;say('Tap again to delete all tasks')}draw(true)}
+else if(a==='clr'){hideUndoToast();if(S._cf){S.tasks=[];S.recommendationOrder=null;expanded=false;S._cf=false;save();say('All tasks deleted')}else{S._cf=true;say('Tap again to delete all tasks')}draw(true)}
 else if(a==='sub'){S.subs=S.subs.includes(v)?S.subs.filter(x=>x!==v):[...S.subs,v];save();draw(true)}
 else if(a==='time'){S.time=v;save();draw(true)}
 else if(a==='next'){const n=$('#nm');if(n)S.name=n.value.trim();if((S._ob||0)<2){S._ob=(S._ob||0)+1;draw()}else{S._ob=0;save();location.hash=S.tasks.length?'#/checkin':'#/plan'}}
@@ -1450,16 +1498,24 @@ document.addEventListener('change', e => {
     draw(true);
     return;
   }
-  const badgeNames = input.checked ? awardBadges() : [];
+
+    const badgeNames = input.checked ? awardBadges() : [];
   logDay(now);
   save();
   if (input.checked) {
     const rect = input.getBoundingClientRect();
     leaves(rect.left + 14, rect.top + 14, badgeNames.length ? 18 : 9);
+    showUndoToast(task, input.dataset.occurrence);
+  } else if (pendingUndo && pendingUndo.taskId == task.id) {
+    hideUndoToast();
   }
+
+
+
   const tasks = shown();
   say(`${task.t} ${input.checked ? 'marked done' : 'marked not done'}. ${tasks.filter(t => t.done).length} of ${tasks.length} tasks complete.${badgeNames.length ? ` Badge earned: ${badgeNames.join(', ')}.` : ''}`);
   draw(true);
+
 });
 document.addEventListener('input',e=>{
   const t=e.target;
