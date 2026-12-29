@@ -5,6 +5,7 @@ import { loadState, saveState, STORAGE_KEY } from '../src/storage.js';
 const defaults = {
   set: { theme: 'auto' }, name: '', subs: [], time: 'Morning', energy: null, tasks: [], hist: [],
   completionHistory: [], occurrenceHistory: [], focusHistory: [], streak: 0, subjectColors: {},
+  earnedBadges: [], demoMode: false, energyCheckins: [], weekly: null,
 };
 const task = (id, extra) => ({ id, t: 'Task ' + id, s: 'General', done: false, ...extra });
 const titles = doc => doc.tasks.map(item => item.t);
@@ -109,6 +110,22 @@ describe('mergeDocs', () => {
     const tasks = [task(1), task(2)];
     expect(titles(merge({ tasks }, { tasks: [task(2), task(1)] }, { tasks: [...tasks, task(3)] })))
       .toEqual(['Task 2', 'Task 1', 'Task 3']);
+  });
+
+  it('keeps badges and check-ins from both sides', () => {
+    const merged = merge({}, { earnedBadges: ['a'], energyCheckins: [{ k: '2026-12-02', e: 'low' }] },
+      { earnedBadges: ['b'], energyCheckins: [{ k: '2026-12-01', e: 'great' }] });
+    expect(merged.earnedBadges).toEqual(['b', 'a']);
+    expect(merged.energyCheckins.map(row => row.k)).toEqual(['2026-12-01', '2026-12-02']);
+  });
+
+  it('keeps a weekly plan’s manual changes with their own week', () => {
+    const week = (monday, extra) => ({ week: monday, pins: [], excluded: [], plannedKeys: [], ...extra });
+    const base = { weekly: week('2026-12-21', { availability: [60] }) };
+    const mine = { weekly: week('2026-12-21', { availability: [90] }) };
+    const theirs = { weekly: week('2026-12-28', { availability: [60], pins: [{ key: '1' }] }) };
+    expect(merge(base, mine, theirs).weekly)
+      .toEqual(week('2026-12-28', { availability: [90], pins: [{ key: '1' }] }));
   });
 
   it('ignores key order when comparing', () => {

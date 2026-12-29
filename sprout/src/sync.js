@@ -5,12 +5,16 @@ export const SYNC_KEY = 'sprout.sync';
 export const BACKUP_KEY = 'sprout.backup';
 // Everything else (accessibility settings, running timer, today's check-in) stays on the device.
 const FIELDS = ['name', 'subs', 'time', 'tasks', 'recommendationOrder', 'hist', 'completionHistory',
-  'occurrenceHistory', 'focusHistory', 'streak', 'subjectColors', 'pomodoro'];
+  'occurrenceHistory', 'focusHistory', 'streak', 'subjectColors', 'pomodoro',
+  'earnedBadges', 'demoMode', 'energyCheckins', 'weekly'];
 // These describe one occurrence together, so mixing them from two devices would corrupt a task.
 const SCHEDULE = ['done', 'recurrence', 'scheduledFor', 'completedOn', 'nextScheduledFor', 'deadline'];
 
 export const pick = state => JSON.parse(JSON.stringify(
   Object.fromEntries(FIELDS.map(field => [field, state[field]]))));
+
+// A weekly plan's manual changes only make sense with the week they were made for.
+const WEEK_PLAN = ['week', 'pins', 'excluded', 'plannedKeys'];
 
 // The database does not keep key order, so compare by value.
 export function same(a, b) {
@@ -73,6 +77,11 @@ export function mergeDocs(base, local, remote, preferLocal) {
   merged.completionHistory = list('completionHistory', row => row.id).sort(byText('at')).slice(-500);
   merged.occurrenceHistory = list('occurrenceHistory', row => row.key).sort(byText('completedOn'));
   merged.focusHistory = list('focusHistory', row => row.id).sort(byText('completedAt'));
+  merged.earnedBadges = list('earnedBadges', badge => badge);
+  merged.energyCheckins = list('energyCheckins', row => row.k).sort(byText('k')).slice(-29);
+  const weekly = mergeObject(base.weekly || {}, local.weekly || {}, remote.weekly || {},
+    preferLocal, WEEK_PLAN);
+  merged.weekly = Object.keys(weekly).length ? weekly : null;
   merged.subjectColors = object('subjectColors');
   merged.pomodoro = object('pomodoro');
   return merged;
