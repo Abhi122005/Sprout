@@ -60,6 +60,21 @@ export function loadState(storage, defaults, key = STORAGE_KEY) {
     const merged = { ...defaults, ...restored, set: { ...defaults.set, ...settings } };
     if ('pomodoro' in defaults || 'pomodoro' in restored)
       merged.pomodoro = normalizePomodoroSettings(restored.pomodoro, defaults.pomodoro);
+    if ('subjectColors' in defaults || 'subjectColors' in restored) {
+      const colors = restored.subjectColors;
+      merged.subjectColors = Object.fromEntries(
+        Object.entries(
+          colors && typeof colors === 'object' && !Array.isArray(colors)
+            ? colors : {}
+        ).filter(([key, value]) =>
+          key.trim() &&
+          typeof value === 'string' &&
+          /^#[0-9a-f]{6}$/i.test(value)
+        ).map(([key, value]) =>
+          [key.trim().toLowerCase(), value.toLowerCase()]
+        )
+      );
+    }
     return merged;
   } catch {
     return structuredClone(defaults);
