@@ -7,7 +7,7 @@ import {
   achievementProgress, newlyEarnedBadges, normalizeEarnedBadges,
   currentWeekStart, weeklyPlanProgress,
 } from './achievements.js';
-import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask } from "./planner.js";
+import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask, taskKey, findDuplicateTasks } from "./planner.js";
 import { loadState, saveState } from "./storage.js";
 import {
   DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
@@ -790,6 +790,25 @@ async function runAiGeneration() {
   $('#ai-save-btn')?.focus();
 }
 
+function confirmDuplicateTasks(candidates, action, proceed, ignoreId = null) {
+  const duplicates = findDuplicateTasks(S.tasks, candidates, ignoreId);
+  if (!duplicates.length) return proceed();
+  const dialog = $('#dup-dialog');
+  const unique = [...new Map(duplicates.map(task => [taskKey(task), task])).values()];
+  $('#dup-title').textContent = unique.length === 1 ? 'Possible duplicate task' : 'Possible duplicate tasks';
+  $('#dup-desc').innerHTML = `<p>${unique.length === 1
+    ? 'A task with the same title and subject already exists:'
+    : 'These tasks match existing tasks by title and subject:'}</p>
+    <ul>${unique.map(task => `<li><b>${esc(task.t)}</b> <span class="mut">${esc(task.s || 'General')}</span></li>`).join('')}</ul>
+    <p class="mut">You can still ${action.toLowerCase()} ${unique.length === 1 ? 'it' : 'them'} if this is intentional.</p>`;
+  $('#dup-confirm').textContent = action + ' anyway';
+  dialog.returnValue = '';
+  dialog.addEventListener('close', () => {
+    if (dialog.returnValue === 'confirm') proceed();
+  }, { once: true });
+  dialog.showModal();
+}
+
 function saveTask(form) {
   const data = new FormData(form);
   const editing = form.dataset.a === 'save';
@@ -848,31 +867,41 @@ function saveTask(form) {
         ? 'Choose a valid deadline on or after ' + displayDate(task.scheduledFor) + ' or clear it.'
         : 'Choose a valid deadline or clear it.');
   }
-  if (editing) {
-    const oldKey = subjectKey(previous.s);
-    const newKey = subjectKey(task.s);
+  const commit = () => {
+    if (editing) {
+      const oldKey = subjectKey(previous.s);
+      const newKey = subjectKey(task.s);
 
-    const oldStillUsed = S.subs.some(s => subjectKey(s) === oldKey)
-        || S.tasks.some(t => t !== previous && subjectKey(t.s) === oldKey);
+      const oldStillUsed = S.subs.some(s => subjectKey(s) === oldKey)
+          || S.tasks.some(t => t !== previous && subjectKey(t.s) === oldKey);
 
-    const newAlreadyUsed = S.subs.some(s => subjectKey(s) === newKey)
-        || S.tasks.some(t => t !== previous && subjectKey(t.s) === newKey);
+      const newAlreadyUsed = S.subs.some(s => subjectKey(s) === newKey)
+          || S.tasks.some(t => t !== previous && subjectKey(t.s) === newKey);
 
-    if (oldKey !== newKey && !oldStillUsed && !newAlreadyUsed
-        && !validColor(S.subjectColors[newKey])) {
-        S.subjectColors = {
-            ...S.subjectColors,
-            [newKey]: subjectColor(previous.s)
-        };
+      if (oldKey !== newKey && !oldStillUsed && !newAlreadyUsed
+          && !validColor(S.subjectColors[newKey])) {
+          S.subjectColors = {
+              ...S.subjectColors,
+              [newKey]: subjectColor(previous.s)
+          };
+      }
+      S.tasks[S.tasks.indexOf(previous)] = task;
+    } else {
+      S.tasks.push(task);
     }
-}
-if (editing) S.tasks[S.tasks.indexOf(previous)] = task;
-  else S.tasks.push(task);
-  S._ed = null;
-  save();
-  draw(true);
-  say(editing ? 'Task updated' : 'Task added');
-  $(editing ? '#ed' + task.id : '#single-title')?.focus();
+    S._ed = null;
+    save();
+    draw(true);
+    say(editing ? 'Task updated' : 'Task added');
+    $(editing ? '#ed' + task.id : '#single-title')?.focus();
+  };
+
+  if (editing) {
+    if (taskKey(previous) === taskKey(task)) return commit();
+    confirmDuplicateTasks([task], 'Save', commit, task.id);
+  } else {
+    confirmDuplicateTasks([task], 'Add', commit);
+  }
 }
 
 const TIMES=['Morning','Afternoon','Evening'];
@@ -893,11 +922,7 @@ const list=a.length?todayList(plan,a.length):`<div class="card" style="text-alig
 return `<div class="${e==='low'?'low':''}"><div class="row" style="justify-content:space-between"><div><h1>${S.name?'Hi '+esc(S.name)+'. ':''}${E.t==='Low'?'A gentle day':E.t==='Okay'?'A steady day':'A big day'}</h1><p class="mut" style="font-size:1.25rem">${E.msg}</p></div><a class="b o" href="#/checkin">Change energy</a></div>
 <div class="grid g2" style="margin-top:16px"><div><div class="row" style="margin-bottom:12px;justify-content:space-between"><h2 style="margin:0;font-size:1.25rem">${e==='low'?'Your tiny steps':'Today’s tasks'}</h2><span aria-hidden="true" class="mut">${dn} of ${a.length} done</span></div><div class="prog" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="${a.length}" aria-valuenow="${dn}" style="margin-bottom:20px"><i style="width:${a.length?dn/a.length*100:0}%"></i></div>${list}
 ${a.length&&dn===a.length?'<div class="card" style="margin-top:20px"><h3>Today’s goal complete 🌸</h3><p class="mut" style="margin:0">Your plant is in full bloom. Rest well.</p></div>':''}
-fix/9-keyboard-screen-reader
 <p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…" aria-describedby="nt-error"><button class="b o" type="submit">Add</button></form><p id="nt-error" class="field-err" role="alert"></p>`:''}</div>
-<aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${studyRecommendations(plan.rows.map(row => row.task),S.completionHistory,S.hist).map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
-
-<p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…"><button class="b o" type="submit">Add</button></form>`:''}</div>
 <aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${suggestions.map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
 
 ${a.length?`<div class="card"><h3>${e==='low'&&!S.pomodoro?.customized?'One 10-minute step':'Focus block'}</h3><p class="mut">${e==='low'&&!S.pomodoro?.customized?'Just ten minutes. You can stop whenever.':'A customizable Pomodoro timer with breaks and session history.'}</p><a class="b" href="#/focus">Start ${activeFocusMinutes()}-min focus</a></div>`:''}
@@ -992,7 +1017,6 @@ if(v==='focus'){
 $('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
- feat/achievements
 if (v === 'week') mountWeek($('#week'), S, day, {
   esc, displayDate, save: persist, say, subjectKey,
   onPlanUpdate: () => {
@@ -1007,7 +1031,6 @@ if (v === 'week') mountWeek($('#week'), S, day, {
 namePage(v);
 // The focus page covers the header, so keep hidden links out of the Tab order.
 $('#hd').toggleAttribute('inert', v === 'focus');
-if (v === 'week') mountWeek($('#week'), S, day, { esc, displayDate, save: persist, say, subjectKey });
 
 if (draft && $('#nt')) $('#nt').value = draft;
 if(v==='today')S._ls=stage();
@@ -1161,6 +1184,8 @@ else if (a === 'undo-dismiss') {
 
 
 else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+else if(a==='dup-confirm')$('#dup-dialog').close('confirm')
+else if(a==='dup-cancel')$('#dup-dialog').close('cancel')
 else if(a==='clearDeadline'){
   const field = b.form.elements.deadline;
   field.value = '';
@@ -1274,14 +1299,16 @@ else if(a==='ai-save'){
     refreshAiPlanner();
     return;
   }
-  S.tasks.push(...created);
-  aiState.draft=null;
-  aiState.error='';
-  aiState.open=false;
-  save();
-  draw(true);
-  say(`${created.length} ${created.length===1?'task':'tasks'} added from study plan`);
-  $('#single-title')?.focus();
+  confirmDuplicateTasks(created, 'Add', () => {
+    S.tasks.push(...created);
+    aiState.draft=null;
+    aiState.error='';
+    aiState.open=false;
+    save();
+    draw(true);
+    say(`${created.length} ${created.length===1?'task':'tasks'} added from study plan`);
+    $('#single-title')?.focus();
+  });
 }
 else if(a==='pause'){
   if(T.left===0){
@@ -1544,8 +1571,8 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('toggle',e=>{if(e.target.id==='ai-planner')aiState.open=e.target.open},true);
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,a=f.dataset.a;
-if(a==='add'){const n=parse($('#nt').value);if(!n.length){fieldError($('#nt'),'Enter a task name.');return}S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')}
-else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){fieldError($('#bk'),'Type at least one task, one per line.');return}S.tasks.push(...n);save();draw(true);$('#bk').focus();say(n.length+' tasks added')}
+if(a==='add'){const n=parse($('#nt').value);if(!n.length){fieldError($('#nt'),'Enter a task name.');return}confirmDuplicateTasks(n,'Add',()=>{S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')})}
+else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){fieldError($('#bk'),'Type at least one task, one per line.');return}confirmDuplicateTasks(n,'Add',()=>{S.tasks.push(...n);save();draw(true);$('#bk').focus();say(n.length+' tasks added')})}
 else if(a==='save'||a==='single') saveTask(f);
 else if(a==='pomo-save'){
   const errEl=f.querySelector('#pomo-error');
