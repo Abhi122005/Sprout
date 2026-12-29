@@ -273,6 +273,90 @@ code{background:var(--sage);padding:1px 6px;border-radius:6px}
 .ai-item-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px }
 .ai-span-full { grid-column: 1 / -1 }
 .ai-draft-actions { margin-top: 4px }
+
+.achievements { margin-top: 24px; --achievement-gold: #e9b949 }
+.achievement-intro { margin-top: -4px }
+.achievement-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px }
+.achievement { position: relative; min-width: 0; min-height: 238px; overflow: hidden; padding: 20px 128px 18px 20px; border: 1px solid var(--line); border-radius: 22px; background: linear-gradient(135deg, var(--sage), var(--card) 72%); box-shadow: var(--sh); transition: transform .2s, box-shadow .2s, border-color .2s }
+.achievement:hover { transform: translateY(-3px); border-color: var(--leaf); box-shadow: 0 12px 28px rgba(34,48,42,.16) }
+.achievement-earned { border-color: var(--leaf) }
+.achievement-locked { background: linear-gradient(135deg, var(--bg), var(--card) 72%) }
+.achievement-locked:hover { border-color: var(--line) }
+.achievement-art { position: absolute; z-index: 1; right: 6px; top: 50%; width: 126px; height: 136px; transform: translateY(-50%); display: grid; place-items: center }
+.achievement-art::before { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: radial-gradient(circle, var(--cbg), var(--sage) 58%, transparent 73%); opacity: .8 }
+.achievement-art svg { position: relative; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 5px 5px rgba(34,48,42,.2)) }
+.achievement-earned .achievement-art svg { filter: drop-shadow(0 0 7px var(--leaf)) drop-shadow(0 5px 5px rgba(34,48,42,.2)) saturate(1.12) }
+.achievement-locked .achievement-art svg { filter: drop-shadow(0 3px 4px rgba(34,48,42,.12)) saturate(.9); opacity: .92 }
+.achievement-copy { position: relative; z-index: 2; min-width: 0 }
+.achievement-meta { display: flex; margin-bottom: 4px }
+.achievement h3 { margin: 0 }
+.achievement p { margin: 6px 0 0 }
+.achievement-status { display: inline-flex; align-items: center; min-height: 26px; padding: 2px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--card); font-weight: 600; font-size: .8rem }
+.achievement-earned .achievement-status { border-color: var(--btn) }
+.achievement progress { appearance: none; display: block; width: 100%; height: 12px; margin-top: 10px; overflow: hidden; border: 1px solid var(--line); border-radius: 99px; background: var(--sage); accent-color: var(--btn) }
+.achievement progress::-webkit-progress-bar { background: var(--sage) }
+.achievement progress::-webkit-progress-value, .achievement progress::-moz-progress-bar { border-radius: 99px; background: linear-gradient(90deg, var(--btn), var(--leaf)) }
+.achievement-leaf-burst { position: absolute; z-index: 4; top: 50%; right: 68px; width: 0; height: 0; pointer-events: none }
+.achievement-leaf-burst i { position: absolute; top: 0; left: 0; width: 14px; height: 8px; border: 1px solid var(--btn); border-radius: 0 100% 0 100%; background: var(--leaf); animation: badge-leaf-shatter .85s ease-out both }
+.achievement-leaf-burst i:nth-child(2n) { background: var(--coral) }
+.achievement-leaf-burst i:nth-child(3n) { background: var(--achievement-gold) }
+.achievement-leaf-burst i:nth-child(1) { --leaf-x: -48px; --leaf-y: -48px; --leaf-rotation: -110deg }
+.achievement-leaf-burst i:nth-child(2) { --leaf-x: 24px; --leaf-y: -52px; --leaf-rotation: 110deg }
+.achievement-leaf-burst i:nth-child(3) { --leaf-x: -64px; --leaf-y: -10px; --leaf-rotation: 35deg }
+.achievement-leaf-burst i:nth-child(4) { --leaf-x: 56px; --leaf-y: -14px; --leaf-rotation: -80deg }
+.achievement-leaf-burst i:nth-child(5) { --leaf-x: -38px; --leaf-y: 42px; --leaf-rotation: 130deg }
+.achievement-leaf-burst i:nth-child(6) { --leaf-x: 38px; --leaf-y: 38px; --leaf-rotation: -145deg }
+.achievement-leaf-burst i:nth-child(7) { --leaf-x: 4px; --leaf-y: -66px; --leaf-rotation: 70deg }
+@keyframes badge-leaf-shatter { 0% { opacity: 0; transform: scale(.3) } 18% { opacity: 1 } to { opacity: 0; transform: translate(var(--leaf-x), var(--leaf-y)) rotate(var(--leaf-rotation)) } }
+.achievement-unlock { animation: achievement-unlock .75s cubic-bezier(.2,.8,.2,1) both }
+@keyframes achievement-unlock { 55% { transform: scale(1.025); box-shadow: 0 0 0 8px var(--sage), 0 12px 28px rgba(34,48,42,.18) } }
+.art-aura { fill: var(--sage); opacity: .8 }
+.art-wreath-stem { fill: none; stroke: var(--btn); stroke-width: 4; stroke-linecap: round }
+.art-spark { fill: var(--achievement-gold); stroke: var(--card); stroke-width: 1 }
+.art-medal-outline { fill: var(--sage); stroke: var(--btn); stroke-width: 4 }
+.art-streak-leaves path { fill: var(--leaf); stroke: var(--btn); stroke-width: 1.5; filter: drop-shadow(0 0 3px var(--leaf)) }
+.art-streak-leaves path:nth-child(even) { fill: var(--coral); stroke: var(--coral) }
+.art-streak-leaves path:nth-child(4) { fill: var(--achievement-gold); stroke: var(--achievement-gold) }
+.achievement-art-7-day-study-streak .art-streak-leaves path:nth-child(3n) { fill: var(--btn); stroke: var(--btn) }
+.art-medal-center { fill: var(--achievement-gold); stroke: var(--btn); stroke-width: 3 }
+.art-premium-center { fill: var(--card); stroke: var(--coral); stroke-width: 3 }
+.art-number { fill: var(--ink); font: 700 29px Lexend, system-ui, sans-serif }
+.art-number-premium { font-size: 25px }
+.art-medal-ribbon, .art-premium-ribbon { fill: var(--coral); stroke: var(--ink); stroke-width: 2 }
+.art-trophy { fill: var(--achievement-gold); stroke: var(--ink); stroke-width: 3; stroke-linejoin: round }
+.art-trophy-handle, .art-trophy-stem, .art-trophy-base { fill: none; stroke: var(--btn); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round }
+.art-trophy-stem, .art-trophy-base { fill: var(--leaf) }
+.art-check-disc { fill: var(--btn); stroke: var(--card); stroke-width: 3 }
+.art-check { fill: none; stroke: var(--card); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round }
+.art-premium-medal { fill: var(--btn); stroke: var(--ink); stroke-width: 3; stroke-linejoin: round }
+.art-premium-ring { fill: none; stroke: var(--achievement-gold); stroke-width: 5 }
+.achievement-art-50-tasks-completed .art-premium-center { fill: var(--cbg); stroke: var(--leaf) }
+.achievement-art-50-tasks-completed .art-number-premium { fill: var(--btn) }
+.art-wreath-leaf { fill: var(--leaf); stroke: var(--btn); stroke-width: 1.5; stroke-linejoin: round }
+.art-calendar { fill: var(--card); stroke: var(--coral); stroke-width: 3 }
+.art-calendar-top { stroke: var(--btn); stroke-width: 4 }
+.art-calendar-ring { fill: none; stroke: var(--btn); stroke-width: 3; stroke-linecap: round }
+.rm .achievement-leaf-burst { display: none }
+@media (max-width: 760px) {
+  .achievement-list { grid-template-columns: 1fr }
+  .achievement { min-height: 210px; padding-right: 150px }
+  .achievement-art { right: 16px; width: 120px; height: 130px }
+  .achievement-leaf-burst { right: 76px }
+}
+@media (max-width: 520px) {
+  .achievement { min-height: 190px; padding: 18px 116px 16px }
+  .achievement-art { right: 4px; width: 104px; height: 116px }
+  .achievement h3 { font-size: 1.1rem }
+}
+@media (prefers-reduced-motion: reduce) { .achievement-leaf-burst { display: none } }
+@media (forced-colors: active) {
+  .achievement { border-color: CanvasText; background: Canvas }
+  .achievement-art::before { display: none }
+  .achievement-earned .achievement-status { border: 2px solid CanvasText }
+  .achievement progress { border-color: CanvasText; background: Canvas }
+  .achievement progress::-webkit-progress-bar, .achievement progress::-webkit-progress-value, .achievement progress::-moz-progress-bar { background: CanvasText }
+  .achievement-leaf-burst i, .art-aura, .art-wreath-stem, .art-spark, .art-medal-outline, .art-streak-leaves path, .art-medal-center, .art-premium-center, .art-medal-ribbon, .art-premium-ribbon, .art-trophy, .art-trophy-handle, .art-trophy-stem, .art-trophy-base, .art-check-disc, .art-check, .art-premium-medal, .art-premium-ring, .art-wreath-leaf, .art-calendar, .art-calendar-top, .art-calendar-ring { fill: Canvas; stroke: CanvasText }
+}
 @media (max-width: 640px) {
   .ai-sub-row { grid-template-columns: 1fr }
   .ai-draft-actions .b { flex: 1 1 140px }

@@ -3,6 +3,10 @@ import { mountWeek } from './weekly-view.js';
 import { recommendations, moveRecommendation, taskPriority, deadlineInfo } from './prioritization.js';
 import { taskDeadline, scheduleTask, removeSchedule, localDateKey, rollover, isDue, occurrenceKey, completeOccurrence, undoCompletion } from './recurrence.js';
 import { recordCompletion, studyRecommendations } from "./recommendations.js";
+import {
+  achievementProgress, newlyEarnedBadges, normalizeEarnedBadges,
+  currentWeekStart, weeklyPlanProgress,
+} from './achievements.js';
 import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask } from "./planner.js";
 import { loadState, saveState } from "./storage.js";
 import {
@@ -30,12 +34,16 @@ const KEY='sprout.v1',DEF={
   tasks:[],
   hist:[],
   completionHistory:[],
+  earnedBadges:[],
+  demoMode:false,
   occurrenceHistory:[],
   focusHistory:[],
   streak:0,
   subjectColors:{}
 };
 let S=loadState(localStorage,DEF,KEY);
+S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
+S.demoMode = S.demoMode === true;
 const palette = ['#3976b8','#8b5ca8','#38845b','#b36b25','#b34f70','#237f86','#886b36','#635bc0','#a54b3c','#526b80'];
 const subjectKey = subject => String(subject || 'General').trim().toLowerCase() || 'general';
 const validColor = color => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
@@ -87,7 +95,6 @@ let color = palette
           & 0xffffff).toString(16).padStart(6, '0');
       } while (used.has(color));
     }
-
     colors[name] = color;
     used.add(color);
   }
@@ -134,6 +141,22 @@ const EN={low:{n:2,m:10,t:'Low',ic:'🌙',d:'Running on empty. Show me the tinie
 const rm=()=>S.set.rm||matchMedia('(prefers-reduced-motion: reduce)').matches;
 function apply(){const s=S.set,d=document.documentElement;d.style.fontSize=s.size+'px';s.hc?d.setAttribute('data-hc','1'):d.removeAttribute('data-hc');s.theme==='auto'?d.removeAttribute('data-theme'):d.setAttribute('data-theme',s.theme);document.body.classList.toggle('dys',!!s.dys);document.body.classList.toggle('rm',!!s.rm);document.body.classList.toggle('calm',!!s.calm)}
 const say=t=>{$('#live').textContent='';setTimeout(()=>$('#live').textContent=t,50)};
+const freshlyAwardedBadgeIds = new Set();
+function activeWeeklyPlanKeys(now = new Date()) {
+  return S.weekly?.week === currentWeekStart(now) && Array.isArray(S.weekly.plannedKeys)
+    ? S.weekly.plannedKeys
+    : [];
+}
+function awardBadges() {
+  const awarded = newlyEarnedBadges(S.completionHistory, S.earnedBadges, S.demoMode, activeWeeklyPlanKeys());
+  if (!awarded.length) return [];
+  S.earnedBadges = [...S.earnedBadges, ...awarded];
+  for (const id of awarded) freshlyAwardedBadgeIds.add(id);
+  return awarded.map(id => achievementProgress([], [id]).find(badge => badge.id === id).name);
+}
+function announceBadges(names) {
+  if (names.length) say(`Badge earned: ${names.join(', ')}.`);
+}
 let day, midnightTimer;
 const eligible = () => S.tasks.filter(task => isDue(task, day));
 let expanded = false;
@@ -199,6 +222,89 @@ const dateFormat = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZ
 function displayDate(key) {
   const date = new Date(key + 'T00:00:00Z');
   return Number.isFinite(date.getTime()) ? dateFormat.format(date) : 'Unknown date';
+}
+
+function achievementIllustration(id) {
+  const illustrations = {
+    '7-day-study-streak': `<svg viewBox="0 0 120 120" focusable="false">
+      <circle class="art-aura" cx="60" cy="60" r="54"/>
+      <circle class="art-medal-outline" cx="60" cy="60" r="45"/>
+      <g class="art-streak-leaves">
+        <path d="M60 10c10 6 12 16 0 25-12-9-10-19 0-25Z"/>
+        <path d="M60 10c10 6 12 16 0 25-12-9-10-19 0-25Z" transform="rotate(51.4 60 60)"/>
+        <path d="M60 10c10 6 12 16 0 25-12-9-10-19 0-25Z" transform="rotate(102.8 60 60)"/>
+        <path d="M60 10c10 6 12 16 0 25-12-9-10-19 0-25Z" transform="rotate(154.2 60 60)"/>
+        <path d="M60 10c10 6 12 16 0 25-12-9-10-19 0-25Z" transform="rotate(205.6 60 60)"/>
+        <path d="M60 10c10 6 12 16 0 25-12-9-10-19 0-25Z" transform="rotate(257 60 60)"/>
+        <path d="M60 10c10 6 12 16 0 25-12-9-10-19 0-25Z" transform="rotate(308.4 60 60)"/>
+      </g>
+      <circle class="art-medal-center" cx="60" cy="60" r="24"/>
+      <text class="art-number" x="60" y="68" text-anchor="middle">7</text>
+      <path class="art-medal-ribbon" d="m43 94-4 18 21-10 21 10-4-18"/>
+    </svg>`,
+    'weekly-goal-achieved': `<svg viewBox="0 0 120 120" focusable="false">
+      <circle class="art-aura" cx="60" cy="60" r="52"/>
+      <path class="art-trophy" d="M37 24h46v25c0 18-10 29-23 29S37 67 37 49Z"/>
+      <path class="art-trophy-handle" d="M37 33H25v12c0 13 8 20 19 20m39-32h12v12c0 13-8 20-19 20"/>
+      <path class="art-trophy-stem" d="M52 77v14h16V77"/>
+      <path class="art-trophy-base" d="M39 92h42v9H39Zm-6 10h54v8H33Z"/>
+      <circle class="art-check-disc" cx="74" cy="65" r="19"/>
+      <path class="art-check" d="m64 65 7 7 14-16"/>
+      <path class="art-spark" d="m28 73 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z"/>
+    </svg>`,
+    '50-tasks-completed': `<svg viewBox="0 0 120 120" focusable="false">
+      <circle class="art-aura" cx="60" cy="55" r="54"/>
+      <path class="art-premium-ribbon" d="m38 78-5 34 27-13 27 13-5-34Z"/>
+      <path class="art-premium-medal" d="m60 5 11 12 17-5 4 17 17 4-5 17 12 11-12 11 5 17-17 4-4 17-17-5-11 12-11-12-17 5-4-17-17-4 5-17L4 61l12-11-5-17 17-4 4-17 17 5Z"/>
+      <circle class="art-premium-ring" cx="60" cy="61" r="37"/>
+      <circle class="art-premium-center" cx="60" cy="61" r="29"/>
+      <text class="art-number art-number-premium" x="60" y="69" text-anchor="middle">50</text>
+      <path class="art-spark" d="m20 52 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z"/>
+    </svg>`,
+    'consistent-learner': `<svg viewBox="0 0 120 120" focusable="false">
+      <circle class="art-aura" cx="60" cy="60" r="53"/>
+      <path class="art-wreath-stem" d="M35 94C17 78 18 49 35 31m50 63c18-16 17-45 0-63"/>
+      <path class="art-wreath-leaf" d="M29 77c-13-2-16-12-13-21 11 1 17 8 13 21Zm2-21c-11-6-10-16-4-23 10 5 13 13 4 23Zm9-18c-6-11 0-19 9-22 6 10 4 18-9 22Zm42 39c13-2 16-12 13-21-11 1-17 8-13 21Zm-2-21c11-6 10-16 4-23-10 5-13 13-4 23Zm-9-18c6-11 0-19-9-22-6 10-4 18 9 22Z"/>
+      <rect class="art-calendar" x="40" y="44" width="40" height="43" rx="8"/>
+      <path class="art-calendar-top" d="M40 55h40"/>
+      <path class="art-calendar-ring" d="M50 39v11m20-11v11"/>
+      <path class="art-check" d="m50 70 7 7 14-15"/>
+      <circle class="art-spark" cx="92" cy="31" r="4"/>
+    </svg>`,
+  };
+  return illustrations[id] || '';
+}
+
+function achievementSection() {
+  const now = new Date();
+  const plannedKeys = activeWeeklyPlanKeys(now);
+  const weeklyPlan = weeklyPlanProgress(S.completionHistory, plannedKeys, now);
+  const hasCurrentPlan = S.weekly?.week === currentWeekStart(now);
+  const badges = achievementProgress(S.completionHistory, S.earnedBadges, now, plannedKeys);
+  return `<section class="card achievements" aria-labelledby="achievement-title">
+    <h2 id="achievement-title">Your badges</h2>
+    <p class="mut achievement-intro">Every little win helps your study garden grow.</p>
+    ${S.demoMode ? '<p class="mut">Badges do not unlock while using demo data.</p>' : ''}
+    ${weeklyPlan.target
+      ? `<p class="mut" role="status">This week’s plan: ${weeklyPlan.progress} of ${weeklyPlan.target} scheduled tasks completed.</p>`
+      : `<p class="mut" role="status">${hasCurrentPlan ? 'No tasks are scheduled in this week’s plan yet.' : 'Generate a plan in Weekly plan to track this badge.'}</p>`}
+    <ul class="achievement-list">${badges.map(badge => {
+      const justUnlocked = freshlyAwardedBadgeIds.delete(badge.id);
+      return `<li class="achievement${badge.earned ? ' achievement-earned' : ' achievement-locked'}${justUnlocked ? ' achievement-unlock' : ''}">
+      ${justUnlocked ? `<span class="achievement-leaf-burst" aria-hidden="true">${'<i></i>'.repeat(7)}</span>` : ''}
+      <span class="achievement-art achievement-art-${badge.id}" aria-hidden="true">${achievementIllustration(badge.id)}</span>
+      <div class="achievement-copy">
+        <div class="achievement-meta"><span class="achievement-status">${badge.earned ? 'Earned' : 'Locked'}</span></div>
+        <h3>${esc(badge.name)}</h3>
+        <p>${esc(badge.requirement)}</p>
+        ${badge.target
+          ? `<progress value="${badge.earned ? badge.target : Math.min(badge.progress, badge.target)}" max="${badge.target}" aria-label="${esc(badge.name)} progress"></progress>
+            <p class="mut">Progress: ${badge.earned ? badge.target : Math.min(badge.progress, badge.target)} of ${badge.target}${badge.streak ? ' consecutive days' : badge.target === 1 ? ' task' : ' tasks'}.</p>`
+          : '<p class="mut">Generate a Weekly plan with tasks to track progress.</p>'}
+      </div>
+    </li>`;
+    }).join('')}</ul>
+  </section>`;
 }
 
 function priorityFields(task = {}) {
@@ -757,7 +863,7 @@ if (editing) S.tasks[S.tasks.indexOf(previous)] = task;
 
 const V={
 week: () => '<div id="week"></div>',
-'':()=>`<div class="grid hero"><div><p class="mut" style="font-weight:500">An adaptive study planner</p><h1>Study at the pace your energy allows.</h1><p style="font-size:1.25rem" class="mut">Sprout reshapes your day around how you feel. No guilt-trip task lists, just the right amount for today.</p><div class="row"><button class="b" data-a="demo">Try the demo</button><a class="b o" href="#/onboard">Start fresh</a></div></div><div class="pl" aria-hidden="true"><svg class="sway" viewBox="0 0 200 240" style="max-width:320px">${plant(4).replace(/^<svg[^>]*>/,'').replace('</svg>','')}</svg></div></div>
+'':()=>`<div class="grid hero"><div><p class="mut" style="font-weight:500">An adaptive study planner</p><h1>Study at the pace your energy allows.</h1><p style="font-size:1.25rem" class="mut">Sprout reshapes your day around how you feel. No guilt-trip task lists, just the right amount for today.</p><div class="row"><button class="b" data-a="demo">Try the demo</button><a class="b o" data-a="fresh" href="#/onboard">Start fresh</a></div></div><div class="pl" aria-hidden="true"><svg class="sway" viewBox="0 0 200 240" style="max-width:320px">${plant(4).replace(/^<svg[^>]*>/,'').replace('</svg>','')}</svg></div></div>
 <section style="margin-top:64px" aria-labelledby="h-how"><h2 id="h-how">How it works</h2><div class="grid g3">${[['Check in','Tell Sprout your energy: Low, Okay or Great. It takes five seconds.'],['Get your plan','Low days show two tiny steps. Great days unlock the full list and a stretch goal.'],['Watch it grow','Every finished task grows your plant through five stages. Gentle feedback, no streak shame.']].map((x,i)=>`<div class="card"><div class="num" aria-hidden="true">${i+1}</div><h3>${x[0]}</h3><p class="mut">${x[1]}</p></div>`).join('')}</div></section>
 <section style="margin-top:64px" aria-labelledby="h-a11y"><h2 id="h-a11y">Accessibility is the core, not an add-on</h2><div class="grid g3">${[['Dyslexia-friendly mode','Roomier spacing and an easy-to-read typeface.'],['Your text size','Scale text up or down and it stays that way.'],['High contrast + calm mode','Stronger contrast, and a mode that hides everything non-essential.'],['Reduced motion','Respects your system setting and has its own switch.'],['Keyboard and screen reader ready','Skip link, focus rings, live timer announcements.'],['Never colour alone','Every state also has a label, icon or pattern.']].map(x=>`<div class="card" style="padding:20px"><h3>${x[0]}</h3><p class="mut" style="margin:0">${x[1]}</p></div>`).join('')}</div></section>
 <div class="card" style="margin-top:64px;text-align:center"><h2>See it in 30 seconds</h2><p class="mut">Demo mode loads sample tasks and a week of history.</p><button class="b c" data-a="demo">Try the demo</button></div>`,
@@ -807,9 +913,9 @@ const focusCard = (() => {
     <ol class="fh-list">${list.slice().reverse().slice(0, 10).map(entry => `<li><b>${entry.durationMinutes}-min focus</b> · <span class="mut">${esc(displaySessionTime(entry.completedAt))}</span></li>`).join('')}</ol>
   </div>`;
 })();
-if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${focusCard}`;
+if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${achievementSection()}${focusCard}`;
 const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
-return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${focusCard}`},
+return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${achievementSection()}${focusCard}`},
 plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
 const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
 return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut" style="font-size:1.25rem">Add, edit and reorder your own tasks. Today recommends 2 tasks on Low days and 4 on Okay days. Reordering here keeps your own list separate.</p>
@@ -854,7 +960,16 @@ if(v==='focus'){
 $('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
-if (v === 'week') mountWeek($('#week'), S, day, { esc, displayDate, save: persist, say, subjectKey });
+if (v === 'week') mountWeek($('#week'), S, day, {
+  esc, displayDate, save: persist, say, subjectKey,
+  onPlanUpdate: () => {
+    const badgeNames = awardBadges();
+    if (badgeNames.length) {
+      persist();
+      announceBadges(badgeNames);
+    }
+  },
+});
 if (draft && $('#nt')) $('#nt').value = draft;
 if(v==='today')S._ls=stage();
 if(v==='focus'){
@@ -930,7 +1045,7 @@ function tick(){
   }
   paint();
 }
-function leaves(x,y){if(rm())return;for(let i=0;i<9;i++){const l=document.createElement('span');l.className='leaf';l.style.cssText=`left:${x}px;top:${y}px;--dx:${(Math.random()-.5)*180}px;--dy:${-40-Math.random()*120}px`;document.body.appendChild(l);setTimeout(()=>l.remove(),950)}}
+function leaves(x,y,count=9){if(rm())return;for(let i=0;i<count;i++){const l=document.createElement('span');l.className='leaf';l.style.cssText=`left:${x}px;top:${y}px;--dx:${(Math.random()-.5)*180}px;--dy:${-40-Math.random()*120}px`;document.body.appendChild(l);setTimeout(()=>l.remove(),950)}}
 function panel(){const s=S.set,sw=(k,l)=>`<label class="sw"><input type="checkbox" data-set="${k}" ${s[k]?'checked':''}> ${l}</label>`;$('#apb').innerHTML=sw('dys','Dyslexia-friendly text and spacing')+sw('hc','High contrast')+sw('rm','Reduce motion')+sw('calm','Calm mode (hide non-essential UI)')+`<label class="f" for="sz" style="margin-top:12px">Text size: <span id="szv">${s.size}</span>px</label><input id="sz" type="range" min="14" max="24" step="1" value="${s.size}" data-set="size" style="width:100%;min-height:44px;accent-color:var(--btn)"><label class="f" for="th" style="margin-top:12px">Theme</label><select id="th" data-set="theme">${['auto','light','dark'].map(t=>`<option value="${t}" ${s.theme===t?'selected':''}>${t[0].toUpperCase()+t.slice(1)}</option>`).join('')}</select>`}
 function freshId() {
   let id = Date.now();
@@ -943,9 +1058,19 @@ const parse = txt => {
   return parseTasks(txt, () => id);
 };
 function logDay(d){const k=localDateKey(d);S.hist=S.hist.filter(x=>x.k!==k);S.hist.push({k,d:d.toLocaleDateString('en-US',{weekday:'short'}),e:EN[S.energy].t,energyVerified:S.energyDate===k,n:shown().filter(x=>x.done).length});S.hist=S.hist.slice(-7)}
-function demo(){S.recommendationOrder=null;expanded=false;const firstId=freshId();S.completionHistory=[];S.name=S.name||'Alex';S.subs=S.subs.length?S.subs:['Biology','Maths','Physics'];S.tasks=SEED.map((t,i)=>({...t,id:firstId+i}));S.hist=HIST;S.streak=4;S.energy=null;save();location.hash='#/checkin';draw()}
+function demo(){S.recommendationOrder=null;expanded=false;const firstId=freshId();S.completionHistory=[];S.demoMode=true;S.name=S.name||'Alex';S.subs=S.subs.length?S.subs:['Biology','Maths','Physics'];S.tasks=SEED.map((t,i)=>({...t,id:firstId+i}));S.hist=HIST;S.streak=4;S.energy=null;save();location.hash='#/checkin';draw()}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
 if(a==='demo')demo();
+else if(a==='fresh'){
+  if(S.demoMode){
+    S.completionHistory=[];
+    S.tasks=S.tasks.map(({completedOn,nextScheduledFor,...task})=>({...task,done:false}));
+  }
+  S.demoMode=false;
+  S._ob=0;
+  save();
+  location.hash='#/onboard';
+}
 else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
 else if(a==='clearDeadline'){
   const field = b.form.elements.deadline;
@@ -1276,14 +1401,15 @@ document.addEventListener('change', e => {
     draw(true);
     return;
   }
+  const badgeNames = input.checked ? awardBadges() : [];
   logDay(now);
   save();
   if (input.checked) {
     const rect = input.getBoundingClientRect();
-    leaves(rect.left + 14, rect.top + 14);
+    leaves(rect.left + 14, rect.top + 14, badgeNames.length ? 18 : 9);
   }
   const tasks = shown();
-  say(`${task.t} ${input.checked ? 'marked done' : 'marked not done'}. ${tasks.filter(t => t.done).length} of ${tasks.length} tasks complete.`);
+  say(`${task.t} ${input.checked ? 'marked done' : 'marked not done'}. ${tasks.filter(t => t.done).length} of ${tasks.length} tasks complete.${badgeNames.length ? ` Badge earned: ${badgeNames.join(', ')}.` : ''}`);
   draw(true);
 });
 document.addEventListener('input',e=>{
@@ -1354,6 +1480,11 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) watchMidnight();
 });
 watchMidnight();
+const badgesOnLoad = awardBadges();
+if (badgesOnLoad.length) {
+  save();
+  announceBadges(badgesOnLoad);
+}
 addEventListener('hashchange',()=>draw());
 S._ed=null;S._cf=false;S._fhcf=false;apply();$('#main').innerHTML='<p role="status" class="mut" style="text-align:center;padding:96px 0"><span aria-hidden="true" style="font-size:3rem;display:block">🌱</span>Planting your garden…</p>';
 setTimeout(()=>draw(),rm()?0:400);

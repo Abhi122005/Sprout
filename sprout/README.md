@@ -38,6 +38,10 @@ Sprout fits whole tasks into the remaining days of this Monday–Sunday week. It
 
 Choose a day and **Move**, or use **Up** and **Down** to pin a day's order. **Unpin** returns a task to automatic planning. **Remove** leaves the original task intact and **Restore** puts it back in consideration. Regeneration keeps manual choices and flags conflicts. Each Monday starts fresh with your saved preferences on this device.
 
+## Achievement badges
+
+Insights shows earned and locked badges with requirements and progress. Badges award automatically, persist after reload, and are not unlocked by demo data. **Weekly Goal Achieved** uses the number of tasks scheduled in the generated Weekly plan; **7-Day Study Streak** and **Consistent Learner** use completion dates, and **50 Tasks Completed** counts distinct completions.
+
 ## Task priorities and deadlines
 
 In **My tasks**, add or edit a task to choose **High**, **Medium** (the
