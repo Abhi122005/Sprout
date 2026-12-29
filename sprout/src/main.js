@@ -646,8 +646,55 @@ const parse = txt => {
 };
 function logDay(d){const k=localDateKey(d);S.hist=S.hist.filter(x=>x.k!==k);S.hist.push({k,d:d.toLocaleDateString('en-US',{weekday:'short'}),e:EN[S.energy].t,n:shown().filter(x=>x.done).length});S.hist=S.hist.slice(-7)}
 function demo(){S.recommendationOrder=null;expanded=false;const firstId=freshId();S.completionHistory=[];S.name=S.name||'Alex';S.subs=S.subs.length?S.subs:['Biology','Maths','Physics'];S.tasks=SEED.map((t,i)=>({...t,id:firstId+i}));S.hist=HIST;S.streak=4;S.energy=null;save();location.hash='#/checkin';draw()}
+let pendingUndo = null, undoTimer = null;
+
+function hideUndoToast() {
+  clearTimeout(undoTimer);
+  undoTimer = null;
+  pendingUndo = null;
+  const el = $('#undo-toast');
+  if (el) el.remove();
+}
+
+function showUndoToast(task, occurrence) {
+  hideUndoToast();
+  pendingUndo = { taskId: task.id, title: task.t, occurrenceKey: occurrence || '' };
+  const toast = document.createElement('div');
+  toast.id = 'undo-toast';
+  toast.className = 'undo-toast';
+  toast.setAttribute('role', 'status');
+  toast.innerHTML = `<span>Completed <b>${esc(task.t)}</b></span>
+    <div class="row" style="gap:8px">
+      <button type="button" class="b o" data-a="undo-tog">Undo</button>
+      <button type="button" class="lnk" data-a="undo-dismiss" aria-label="Dismiss notification">✕</button>
+    </div>`;
+  document.body.appendChild(toast);
+  undoTimer = setTimeout(hideUndoToast, 5000);
+}
+
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
 if(a==='demo')demo();
+else if (a === 'undo-tog') {
+  if (!pendingUndo) return;
+  const { taskId, occurrenceKey: occKey } = pendingUndo;
+  hideUndoToast();
+  const now = new Date();
+  reconcileDay(now);
+  const task = S.tasks.find(item => item.id == taskId);
+  if (!task || !changeCompletion(task, false, occKey, now)) {
+    draw(true);
+    return;
+  }
+  logDay(now);
+  save();
+  const tasks = shown();
+  say(`Undid ${task.t}. ${tasks.filter(t => t.done).length} of ${tasks.length} tasks complete.`);
+  draw(true);
+}
+else if (a === 'undo-dismiss') {
+  hideUndoToast();
+}
+
 else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
 else if(a==='clearDeadline'){
   const field = b.form.elements.deadline;
@@ -693,6 +740,7 @@ else if(a==='ed'){S._ed=+v;draw(true);$('#e1').focus()}
 else if(a==='cx'){S._ed=null;draw(true)}
 else if(a==='del'){const t=S.tasks.find(x=>x.id==v);S.tasks=deleteTask(S.tasks,v);save();draw(true);say('Deleted '+t.t)}
 else if(a==='rst'){
+  hideUndoToast();
   const now = new Date();
   reconcileDay(now);
   for (const task of S.tasks) {
@@ -702,7 +750,7 @@ else if(a==='rst'){
   if (S.energy && S.hist.some(entry => entry.k === day)) logDay(now);
   save();draw(true);say('Progress reset')
 }
-else if(a==='clr'){if(S._cf){S.tasks=[];S.recommendationOrder=null;expanded=false;S._cf=false;save();say('All tasks deleted')}else{S._cf=true;say('Tap again to delete all tasks')}draw(true)}
+else if(a==='clr'){hideUndoToast();if(S._cf){S.tasks=[];S.recommendationOrder=null;expanded=false;S._cf=false;save();say('All tasks deleted')}else{S._cf=true;say('Tap again to delete all tasks')}draw(true)}
 else if(a==='sub'){S.subs=S.subs.includes(v)?S.subs.filter(x=>x!==v):[...S.subs,v];save();draw(true)}
 else if(a==='time'){S.time=v;save();draw(true)}
 else if(a==='next'){const n=$('#nm');if(n)S.name=n.value.trim();if((S._ob||0)<2){S._ob=(S._ob||0)+1;draw()}else{S._ob=0;save();location.hash=S.tasks.length?'#/checkin':'#/plan'}}
@@ -860,15 +908,19 @@ document.addEventListener('change', e => {
     draw(true);
     return;
   }
-  logDay(now);
+    logDay(now);
   save();
   if (input.checked) {
     const rect = input.getBoundingClientRect();
     leaves(rect.left + 14, rect.top + 14);
+    showUndoToast(task, input.dataset.occurrence);
+  } else if (pendingUndo && pendingUndo.taskId == task.id) {
+    hideUndoToast();
   }
   const tasks = shown();
   say(`${task.t} ${input.checked ? 'marked done' : 'marked not done'}. ${tasks.filter(t => t.done).length} of ${tasks.length} tasks complete.`);
   draw(true);
+
 });
 document.addEventListener('input',e=>{const t=e.target,k=t.dataset.set;if(!k)return;S.set[k]=t.type==='checkbox'?t.checked:t.type==='range'?+t.value:t.value;if(k==='size')$('#szv').textContent=t.value;save();apply()});
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,a=f.dataset.a;
