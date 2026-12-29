@@ -13,6 +13,10 @@ import {
   filterFocusHistory, summarizeFocusHistory, formatTime,
 } from "./focus-timer.js";
 import { MAX_REMIND_MINUTES, normalizeReminder, trackFocus, shouldRemind, dismissReminder } from "./break-reminder.js";
+import {
+  MIN_AVAILABLE_HOURS, MAX_AVAILABLE_HOURS, MAX_GOALS_LENGTH,
+  validateRequirements, generateStudyPlan, planItemsToTasks,
+} from "./ai-planner.js";
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const KEY='sprout.v1',DEF={
   set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},
@@ -509,6 +513,159 @@ function notifyCompletion(message) {
   } catch { /* Ignore notification errors in unsupported contexts. */ }
 }
 
+let aiState = {
+  open: false,
+  goals: '',
+  availableHours: '2',
+  energy: '',
+  subjects: null,
+  draft: null,
+  loading: false,
+  error: '',
+};
+
+function ensureAiSubjects() {
+  if (!Array.isArray(aiState.subjects) || !aiState.subjects.length) {
+    aiState.subjects = S.subs.length
+      ? S.subs.map(name => ({ name, priority: 'medium', deadline: '' }))
+      : [{ name: '', priority: 'medium', deadline: '' }];
+  }
+  return aiState.subjects;
+}
+
+function aiDraftTotal(draft = aiState.draft) {
+  if (!draft || !Array.isArray(draft.items)) return 0;
+  return draft.items.reduce((sum, item) => sum + (item.included !== false ? (parseInt(item.m, 10) || 0) : 0), 0);
+}
+
+function aiDraftMarkup() {
+  const draft = aiState.draft;
+  if (!draft) return '';
+  const total = aiDraftTotal(draft);
+  const overBudget = total > draft.availableMinutes;
+  const includedCount = draft.items.filter(item => item.included !== false).length;
+  const badge = draft.source === 'ai'
+    ? '<span class="ai-badge ai-src-ai">AI generated</span>'
+    : '<span class="ai-badge ai-src-fallback">Local smart fallback</span>';
+  const rows = draft.items.map((item, i) => `<li class="ai-item">
+    <div class="ai-item-head">
+      <label class="ai-check"><input type="checkbox" data-ai-edit="included" data-i="${i}" ${item.included !== false ? 'checked' : ''} aria-label="Include ${esc(item.t)}"><span>Include</span></label>
+      <button type="button" class="lnk ai-rm" data-a="ai-remove-item" data-v="${i}" aria-label="Remove ${esc(item.t)}">Remove</button>
+    </div>
+    <div class="ai-item-grid">
+      <label>Task<input type="text" data-ai-edit="t" data-i="${i}" value="${esc(item.t)}"></label>
+      <label>Subject<input type="text" data-ai-edit="s" data-i="${i}" value="${esc(item.s)}"></label>
+      <label>Minutes (5–180)<input type="number" min="5" max="180" step="1" data-ai-edit="m" data-i="${i}" value="${esc(item.m)}"></label>
+      <label>Priority<select data-ai-edit="priority" data-i="${i}">
+        ${['high', 'medium', 'low'].map(p => `<option value="${p}" ${item.priority === p ? 'selected' : ''}>${p[0].toUpperCase() + p.slice(1)}</option>`).join('')}
+      </select></label>
+      <label>Deadline<input type="date" data-ai-edit="deadline" data-i="${i}" value="${esc(item.deadline || '')}"></label>
+      <label class="ai-span-full">Tiny first step<input type="text" data-ai-edit="tiny" data-i="${i}" value="${esc(item.tiny)}"></label>
+    </div>
+  </li>`).join('');
+  return `<div class="ai-draft" id="ai-draft" role="region" aria-label="Generated study plan preview">
+    <div class="row ai-draft-head">${badge}<span class="mut">${esc(draft.notice)}</span></div>
+    <p class="ai-summary">${esc(draft.summary)}</p>
+    <p class="${overBudget ? 'ai-warn' : 'mut'}" id="ai-budget" role="status" aria-live="polite">
+      Selected: ${total} min of ${draft.availableMinutes} min available (${includedCount} ${includedCount === 1 ? 'task' : 'tasks'})${overBudget ? ' · Over your time limit — adjust minutes or uncheck an item.' : ''}
+    </p>
+    ${draft.items.length ? `<ol class="ai-items">${rows}</ol>` : '<p class="mut">No tasks remaining in draft. Regenerate or discard.</p>'}
+    <div class="row ai-draft-actions">
+      <button type="button" class="b" id="ai-save-btn" data-a="ai-save" ${includedCount ? '' : 'disabled'}>Save plan to my tasks</button>
+      <button type="button" class="b o" data-a="ai-regenerate">Regenerate</button>
+      <button type="button" class="b o" data-a="ai-discard">Discard draft</button>
+    </div>
+  </div>`;
+}
+
+function aiPlannerInner() {
+  const subjects = ensureAiSubjects();
+  const currentEnergyLabel = S.energy && EN[S.energy] ? ` (${EN[S.energy].t})` : ' (Okay)';
+  const subjectRows = subjects.map((sub, i) => `<div class="ai-sub-row" data-ai-sub-row="${i}">
+    <label for="ai-sub-name-${i}">Subject<input id="ai-sub-name-${i}" type="text" data-ai-sub="name" data-i="${i}" value="${esc(sub.name)}" placeholder="e.g. Maths"></label>
+    <label for="ai-sub-pri-${i}">Priority<select id="ai-sub-pri-${i}" data-ai-sub="priority" data-i="${i}">
+      ${['high', 'medium', 'low'].map(p => `<option value="${p}" ${sub.priority === p ? 'selected' : ''}>${p[0].toUpperCase() + p.slice(1)}</option>`).join('')}
+    </select></label>
+    <label for="ai-sub-dl-${i}">Deadline (optional)<input id="ai-sub-dl-${i}" type="date" data-ai-sub="deadline" data-i="${i}" value="${esc(sub.deadline || '')}"></label>
+    ${subjects.length > 1 ? `<button type="button" class="lnk ai-rm" data-a="ai-remove-sub" data-v="${i}" aria-label="Remove subject row ${i + 1}">Remove</button>` : ''}
+  </div>`).join('');
+  return `<summary>AI-assisted study plan (optional)</summary>
+    <p class="mut ai-intro">Share your goals, available time, and subject priorities. Uses an optional server-side AI proxy if configured, or Sprout’s local energy-aware planner automatically — no API keys are stored in the browser.</p>
+    <form data-a="ai-generate" class="ai-form" novalidate>
+      <label class="f" for="ai-goals">Study goals</label>
+      <textarea id="ai-goals" name="goals" rows="2" maxlength="${MAX_GOALS_LENGTH}" placeholder="e.g. Revise Chapter 4 and finish practice problems" aria-describedby="ai-error">${esc(aiState.goals)}</textarea>
+      <div class="ai-req-grid">
+        <label for="ai-hours">Available hours (${MIN_AVAILABLE_HOURS}–${MAX_AVAILABLE_HOURS})<input id="ai-hours" name="availableHours" type="number" min="${MIN_AVAILABLE_HOURS}" max="${MAX_AVAILABLE_HOURS}" step="0.5" value="${esc(aiState.availableHours)}" aria-describedby="ai-error"></label>
+        <label for="ai-energy">Energy preference<select id="ai-energy" name="energy">
+          <option value="" ${aiState.energy === '' ? 'selected' : ''}>Use current energy${currentEnergyLabel}</option>
+          <option value="low" ${aiState.energy === 'low' ? 'selected' : ''}>Low (gentle tiny steps)</option>
+          <option value="okay" ${aiState.energy === 'okay' ? 'selected' : ''}>Okay (steady 25-min blocks)</option>
+          <option value="great" ${aiState.energy === 'great' ? 'selected' : ''}>Great (full focus blocks)</option>
+        </select></label>
+      </div>
+      <fieldset class="ai-subjects">
+        <legend>Subjects, priorities & deadlines</legend>
+        ${subjectRows}
+        <button type="button" class="b o ai-add-sub" data-a="ai-add-sub">+ Add subject</button>
+      </fieldset>
+      <div id="ai-error" role="alert" class="ai-err">${esc(aiState.error)}</div>
+      <div class="row">
+        <button class="b" type="submit" id="ai-gen-btn" ${aiState.loading ? 'disabled' : ''}>${aiState.loading ? 'Generating plan…' : 'Generate study plan'}</button>
+      </div>
+    </form>
+    ${aiDraftMarkup()}`;
+}
+
+function refreshAiPlanner() {
+  const el = $('#ai-planner');
+  if (el) {
+    el.open = aiState.open;
+    el.innerHTML = aiPlannerInner();
+  }
+}
+
+async function runAiGeneration() {
+  reconcileDay();
+  const subjects = ensureAiSubjects();
+  const energy = aiState.energy || S.energy || 'okay';
+  const validation = validateRequirements({
+    goals: aiState.goals,
+    availableHours: aiState.availableHours,
+    energy,
+    subjects,
+  }, day);
+
+  if (validation.error) {
+    aiState.error = validation.error;
+    aiState.open = true;
+    refreshAiPlanner();
+    const targetId = validation.field === 'goals'
+      ? 'ai-goals'
+      : validation.field === 'availableHours'
+        ? 'ai-hours'
+        : validation.field === 'deadline'
+          ? 'ai-sub-dl-0'
+          : 'ai-sub-name-0';
+    const target = document.getElementById(targetId);
+    target?.setAttribute('aria-invalid', 'true');
+    target?.focus();
+    return;
+  }
+
+  aiState.error = '';
+  aiState.loading = true;
+  aiState.open = true;
+  refreshAiPlanner();
+  say('Generating study plan');
+
+  const plan = await generateStudyPlan(validation.value);
+  aiState.loading = false;
+  aiState.draft = plan;
+  refreshAiPlanner();
+  say(`${plan.source === 'ai' ? 'AI' : 'Fallback'} study plan ready with ${plan.items.length} tasks`);
+  $('#ai-save-btn')?.focus();
+}
+
 function saveTask(form) {
   const data = new FormData(form);
   const editing = form.dataset.a === 'save';
@@ -661,6 +818,7 @@ return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut"
   ${repeatFields()}
   <button class="b" type="submit">Add task</button>
 </form>
+<details class="card ai-planner" id="ai-planner" ${aiState.open ? 'open' : ''}>${aiPlannerInner()}</details>
 <form data-a="bulk" class="card" style="margin-bottom:24px"><label class="f" for="bk">Add several tasks at once</label><p class="mut" style="font-size:.875rem;margin:0 0 8px">One per line. Optional format: <code>Subject: task | minutes | tiny first step</code></p><textarea id="bk" rows="5" placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"></textarea><div class="row" style="margin-top:12px"><button class="b" type="submit">Add tasks</button><button class="b o" type="button" data-a="demo">Load demo tasks</button></div></form>
 <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0;font-size:1.25rem">Your tasks (${S.tasks.length})</h2><span class="row"><button class="b o" data-a="rst">Reset progress</button><button class="b o" data-a="clr">${S._cf?'Tap again to delete all':'Clear all'}</button></span></div>
 ${S.tasks.length?`<ul class="tl">${S.tasks.map(row).join('')}</ul>`:'<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">📝</div><h2>No tasks yet</h2><p class="mut" style="margin:0">Paste a few lines above to get started.</p></div>'}
@@ -842,6 +1000,56 @@ else if(a==='time'){S.time=v;save();draw(true)}
 else if(a==='next'){const n=$('#nm');if(n)S.name=n.value.trim();if((S._ob||0)<2){S._ob=(S._ob||0)+1;draw()}else{S._ob=0;save();location.hash=S.tasks.length?'#/checkin':'#/plan'}}
 else if(a==='back'){const n=$('#nm');if(n)S.name=n.value.trim();S._ob--;draw()}
 else if(a==='skip'){S._ob=0}
+else if(a==='ai-add-sub'){
+  aiState.open=true;
+  ensureAiSubjects().push({name:'',priority:'medium',deadline:''});
+  refreshAiPlanner();
+  const idx=aiState.subjects.length-1;
+  document.getElementById('ai-sub-name-'+idx)?.focus();
+}
+else if(a==='ai-remove-sub'){
+  const idx=Number(v);
+  const subs=ensureAiSubjects();
+  if(subs.length>1)subs.splice(idx,1);
+  aiState.open=true;
+  refreshAiPlanner();
+  $('#ai-sub-name-0')?.focus();
+}
+else if(a==='ai-remove-item'){
+  if(!aiState.draft)return;
+  aiState.draft.items.splice(Number(v),1);
+  aiState.open=true;
+  refreshAiPlanner();
+  say('Draft task removed');
+}
+else if(a==='ai-discard'){
+  aiState.draft=null;
+  aiState.error='';
+  aiState.open=true;
+  refreshAiPlanner();
+  say('Draft plan discarded');
+  $('#ai-goals')?.focus();
+}
+else if(a==='ai-regenerate'){
+  runAiGeneration();
+}
+else if(a==='ai-save'){
+  if(!aiState.draft)return;
+  const created=planItemsToTasks(aiState.draft.items,()=>freshId());
+  if(!created.length){
+    aiState.error='Select at least one task to save.';
+    refreshAiPlanner();
+    return;
+  }
+  S.tasks.push(...created);
+  aiState.draft=null;
+  aiState.error='';
+  aiState.open=false;
+  save();
+  draw(true);
+  say(`${created.length} ${created.length===1?'task':'tasks'} added from study plan`);
+  $('#single-title')?.focus();
+}
 else if(a==='pause'){
   if(T.left===0){
     T={...resetTimer(T,Date.now()),run:true};
@@ -1007,6 +1215,34 @@ document.addEventListener('change', e => {
     document.getElementById('fh-' + input.dataset.fh)?.focus();
     return;
   }
+  if (input.dataset.aiSub) {
+    const subs = ensureAiSubjects();
+    const idx = Number(input.dataset.i);
+    if (subs[idx]) subs[idx][input.dataset.aiSub] = input.value;
+    aiState.error = '';
+    const errEl = $('#ai-error');
+    if (errEl) errEl.textContent = '';
+    return;
+  }
+  if (input.dataset.aiEdit) {
+    const item = aiState.draft?.items?.[Number(input.dataset.i)];
+    if (!item) return;
+    const field = input.dataset.aiEdit;
+    if (field === 'included') item.included = input.checked;
+    else if (field === 'm') item.m = Math.min(180, Math.max(5, parseInt(input.value, 10) || 25));
+    else item[field] = input.value;
+    const budget = $('#ai-budget');
+    if (budget && aiState.draft) {
+      const total = aiDraftTotal(aiState.draft);
+      const over = total > aiState.draft.availableMinutes;
+      const count = aiState.draft.items.filter(x => x.included !== false).length;
+      budget.className = over ? 'ai-warn' : 'mut';
+      budget.textContent = `Selected: ${total} min of ${aiState.draft.availableMinutes} min available (${count} ${count === 1 ? 'task' : 'tasks'})${over ? ' · Over your time limit — adjust minutes or uncheck an item.' : ''}`;
+      const saveBtn = $('#ai-save-btn');
+      if (saveBtn) saveBtn.disabled = count === 0;
+    }
+    return;
+  }
   if (input.name === 'frequency') {
     const options = input.form.querySelector('.repeat-options');
     options.hidden = !input.value;
@@ -1034,7 +1270,31 @@ document.addEventListener('change', e => {
   say(`${task.t} ${input.checked ? 'marked done' : 'marked not done'}. ${tasks.filter(t => t.done).length} of ${tasks.length} tasks complete.`);
   draw(true);
 });
-document.addEventListener('input',e=>{const t=e.target,k=t.dataset.set;if(!k)return;S.set[k]=t.type==='checkbox'?t.checked:t.type==='range'?+t.value:t.value;if(k==='size')$('#szv').textContent=t.value;save();apply()});
+document.addEventListener('input',e=>{
+  const t=e.target;
+  if(t.id==='ai-goals'){aiState.goals=t.value;return}
+  if(t.id==='ai-hours'){aiState.availableHours=t.value;return}
+  if(t.id==='ai-energy'){aiState.energy=t.value;return}
+  if(t.dataset.aiSub){const subs=ensureAiSubjects(),idx=Number(t.dataset.i);if(subs[idx])subs[idx][t.dataset.aiSub]=t.value;return}
+  if(t.dataset.aiEdit&&t.dataset.aiEdit!=='included'){
+    const item=aiState.draft?.items?.[Number(t.dataset.i)];
+    if(!item)return;
+    item[t.dataset.aiEdit]=t.dataset.aiEdit==='m'?(parseInt(t.value,10)||0):t.value;
+    if(t.dataset.aiEdit==='m'&&aiState.draft){
+      const budget=$('#ai-budget');
+      if(budget){
+        const total=aiDraftTotal(aiState.draft);
+        const over=total>aiState.draft.availableMinutes;
+        const count=aiState.draft.items.filter(x=>x.included!==false).length;
+        budget.className=over?'ai-warn':'mut';
+        budget.textContent=`Selected: ${total} min of ${aiState.draft.availableMinutes} min available (${count} ${count===1?'task':'tasks'})${over?' · Over your time limit — adjust minutes or uncheck an item.':''}`;
+      }
+    }
+    return;
+  }
+  const k=t.dataset.set;if(!k)return;S.set[k]=t.type==='checkbox'?t.checked:t.type==='range'?+t.value:t.value;if(k==='size')$('#szv').textContent=t.value;save();apply()
+});
+document.addEventListener('toggle',e=>{if(e.target.id==='ai-planner')aiState.open=e.target.open},true);
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,a=f.dataset.a;
 if(a==='add'){const n=parse($('#nt').value);if(!n.length)return;S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')}
 else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){say('Type at least one task, one per line');$('#bk').focus();return}S.tasks.push(...n);save();draw(true);say(n.length+' tasks added')}
@@ -1070,6 +1330,7 @@ else if(a==='pomo-save'){
   say('Timer durations saved');
   paint();
 }
+else if(a==='ai-generate') runAiGeneration();
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&T.on&&!$('#ap').open)location.hash='#/today'});
 addEventListener('pageshow', watchMidnight);
