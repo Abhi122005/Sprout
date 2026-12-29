@@ -133,6 +133,20 @@ const FULL={Mon:'Monday',Tue:'Tuesday',Wed:'Wednesday',Thu:'Thursday',Fri:'Frida
 const EN={low:{n:2,m:10,t:'Low',ic:'🌙',d:'Running on empty. Show me the tiniest next step.',msg:'Two tiny steps is a full day. Resting counts too.'},okay:{n:4,m:25,t:'Okay',ic:'🌤️',d:'Steady enough. A focused block or two works.',msg:'A steady pace wins. One focus block at a time.'},great:{n:99,m:25,t:'Great',ic:'☀️',d:'Feeling sharp. Bring on the full plan.',msg:'You’re on a roll. Go for the stretch goal if you like.'}};
 const rm=()=>S.set.rm||matchMedia('(prefers-reduced-motion: reduce)').matches;
 function apply(){const s=S.set,d=document.documentElement;d.style.fontSize=s.size+'px';s.hc?d.setAttribute('data-hc','1'):d.removeAttribute('data-hc');s.theme==='auto'?d.removeAttribute('data-theme'):d.setAttribute('data-theme',s.theme);document.body.classList.toggle('dys',!!s.dys);document.body.classList.toggle('rm',!!s.rm);document.body.classList.toggle('calm',!!s.calm)}
+// Focus the first match that can take it, so a redraw never drops focus to <body>.
+function focusFirst(...selectors) {
+  for (const selector of selectors) {
+    const el = $(selector);
+    if (el && !el.disabled) return el.focus();
+  }
+}
+// Show (or clear, with no message) an error tied to its field by aria-describedby.
+function fieldError(field, message = '') {
+  $('#' + field.id + '-error').textContent = message;
+  if (!message) return field.removeAttribute('aria-invalid');
+  field.setAttribute('aria-invalid', 'true');
+  field.focus();
+}
 const say=t=>{$('#live').textContent='';setTimeout(()=>$('#live').textContent=t,50)};
 let day, midnightTimer;
 const eligible = () => S.tasks.filter(task => isDue(task, day));
@@ -478,7 +492,7 @@ function focusSettingsInner() {
       <div id="pomo-error" role="alert" class="pomo-err"></div>
       <div class="row" style="margin-top:8px">
         <button class="b" type="submit">Save durations</button>
-        <button class="b o" type="button" data-a="pomo-reset">Reset defaults</button>
+        <button class="b o" type="button" data-a="pomo-reset" id="pomo-reset">Reset defaults</button>
       </div>
     </form>`;
 }
@@ -755,15 +769,16 @@ if (editing) S.tasks[S.tasks.indexOf(previous)] = task;
   $(editing ? '#ed' + task.id : '#single-title')?.focus();
 }
 
+const TIMES=['Morning','Afternoon','Evening'];
 const V={
 week: () => '<div id="week"></div>',
 '':()=>`<div class="grid hero"><div><p class="mut" style="font-weight:500">An adaptive study planner</p><h1>Study at the pace your energy allows.</h1><p style="font-size:1.25rem" class="mut">Sprout reshapes your day around how you feel. No guilt-trip task lists, just the right amount for today.</p><div class="row"><button class="b" data-a="demo">Try the demo</button><a class="b o" href="#/onboard">Start fresh</a></div></div><div class="pl" aria-hidden="true"><svg class="sway" viewBox="0 0 200 240" style="max-width:320px">${plant(4).replace(/^<svg[^>]*>/,'').replace('</svg>','')}</svg></div></div>
 <section style="margin-top:64px" aria-labelledby="h-how"><h2 id="h-how">How it works</h2><div class="grid g3">${[['Check in','Tell Sprout your energy: Low, Okay or Great. It takes five seconds.'],['Get your plan','Low days show two tiny steps. Great days unlock the full list and a stretch goal.'],['Watch it grow','Every finished task grows your plant through five stages. Gentle feedback, no streak shame.']].map((x,i)=>`<div class="card"><div class="num" aria-hidden="true">${i+1}</div><h3>${x[0]}</h3><p class="mut">${x[1]}</p></div>`).join('')}</div></section>
 <section style="margin-top:64px" aria-labelledby="h-a11y"><h2 id="h-a11y">Accessibility is the core, not an add-on</h2><div class="grid g3">${[['Dyslexia-friendly mode','Roomier spacing and an easy-to-read typeface.'],['Your text size','Scale text up or down and it stays that way.'],['High contrast + calm mode','Stronger contrast, and a mode that hides everything non-essential.'],['Reduced motion','Respects your system setting and has its own switch.'],['Keyboard and screen reader ready','Skip link, focus rings, live timer announcements.'],['Never colour alone','Every state also has a label, icon or pattern.']].map(x=>`<div class="card" style="padding:20px"><h3>${x[0]}</h3><p class="mut" style="margin:0">${x[1]}</p></div>`).join('')}</div></section>
 <div class="card" style="margin-top:64px;text-align:center"><h2>See it in 30 seconds</h2><p class="mut">Demo mode loads sample tasks and a week of history.</p><button class="b c" data-a="demo">Try the demo</button></div>`,
-onboard:()=>{const o=S._ob||0;const body=[`<label class="f" for="nm">What should we call you?</label><input id="nm" type="text" value="${esc(S.name)}" autocomplete="given-name" placeholder="e.g. Alex">`,`<p class="f" style="font-weight:500" id="sl">Which subjects are you studying?</p><div class="row" role="group" aria-labelledby="sl">${['Maths','Biology','Physics','Chemistry','History','English','CS','Economics'].map(s=>`<button class="chip" aria-pressed="${S.subs.includes(s)}" data-a="sub" data-v="${s}">${s}</button>`).join('')}</div>`,`<p class="f" style="font-weight:500" id="tl">When do you like to study?</p><div class="row" role="radiogroup" aria-labelledby="tl">${['Morning','Afternoon','Evening'].map(s=>`<button class="chip" role="radio" aria-checked="${S.time===s}" aria-pressed="${S.time===s}" data-a="time" data-v="${s}">${s}</button>`).join('')}</div>`][o];
-return `<div class="card" style="max-width:560px;margin:auto"><p class="mut">Step ${o+1} of 3</p><div class="prog" role="progressbar" aria-valuemin="1" aria-valuemax="3" aria-valuenow="${o+1}" style="margin-bottom:24px"><i style="width:${(o+1)/3*100}%"></i></div><h1 style="font-size:1.75rem">${['Welcome to Sprout','Your subjects','Your best time'][o]}</h1>${body}<div class="row" style="margin-top:32px;justify-content:space-between"><span class="row">${o?'<button class="b o" data-a="back">Back</button>':''}<button class="b" data-a="next">${o===2?'Finish':'Next'}</button></span><a class="lnk" href="#/checkin" data-a="skip">Skip for now</a></div></div>`},
-checkin:()=>`<div style="max-width:900px;margin:auto"><h1>${S.name?esc(S.name)+', how’s':'How’s'} your energy today?</h1><p class="mut" style="font-size:1.25rem">Be honest. Sprout will fit the plan to you, not the other way round.</p><div class="big" role="group" aria-label="Energy level">${Object.entries(EN).map(([k,v])=>`<button class="eb" data-a="energy" data-v="${k}"><span class="ic" aria-hidden="true">${v.ic}</span><b>${v.t}</b><span class="mut">${v.d}</span></button>`).join('')}</div></div>`,
+onboard:()=>{const o=S._ob||0;const body=[`<label class="f" for="nm">What should we call you?</label><input id="nm" type="text" value="${esc(S.name)}" autocomplete="given-name" placeholder="e.g. Alex">`,`<p class="f" style="font-weight:500" id="sl">Which subjects are you studying?</p><div class="row" role="group" aria-labelledby="sl">${['Maths','Biology','Physics','Chemistry','History','English','CS','Economics'].map(s=>`<button class="chip" id="sub-${s}" aria-pressed="${S.subs.includes(s)}" data-a="sub" data-v="${s}">${s}</button>`).join('')}</div>`,`<p class="f" style="font-weight:500" id="tl">When do you like to study?</p><div class="row" role="radiogroup" aria-labelledby="tl">${TIMES.map((s,i)=>`<button class="chip" id="time-${s}" role="radio" aria-checked="${S.time===s}" tabindex="${S.time===s||(!i&&!TIMES.includes(S.time))?0:-1}" data-a="time" data-v="${s}">${s}</button>`).join('')}</div>`][o];
+return `<div class="card" style="max-width:560px;margin:auto"><p class="mut">Step ${o+1} of 3</p><div class="prog" role="progressbar" aria-label="Setup progress" aria-valuetext="Step ${o+1} of 3" aria-valuemin="1" aria-valuemax="3" aria-valuenow="${o+1}" style="margin-bottom:24px"><i style="width:${(o+1)/3*100}%"></i></div><h1 style="font-size:1.75rem">${['Welcome to Sprout','Your subjects','Your best time'][o]}</h1>${body}<div class="row" style="margin-top:32px;justify-content:space-between"><span class="row">${o?'<button class="b o" data-a="back">Back</button>':''}<button class="b" data-a="next">${o===2?'Finish':'Next'}</button></span><a class="lnk" href="#/checkin" data-a="skip">Skip for now</a></div></div>`},
+checkin:()=>`<div style="max-width:900px;margin:auto"><h1>${S.name?esc(S.name)+', how’s':'How’s'} your energy today?</h1><p class="mut" style="font-size:1.25rem">Be honest. Sprout will fit the plan to you, not the other way round.</p><div class="big" role="group" aria-label="Energy level">${Object.entries(EN).map(([k,v])=>`<button class="eb" data-a="energy" data-v="${k}" aria-pressed="${S.energy===k}"><span class="ic" aria-hidden="true">${v.ic}</span><b>${v.t}</b><span class="mut">${v.d}</span>${S.energy===k?'<span class="eb-now" aria-hidden="true">✓ Current</span>':''}</button>`).join('')}</div></div>`,
 today:()=>{const e=S.energy,E=EN[e],plan=todayPlan(),a=shown(plan),dn=a.filter(t=>t.done).length,st=plantStage(a);
 const suggestions = studyRecommendations(plan.rows.map(row => row.task), S.completionHistory, S.hist, {
   visible: plan.rows.slice(0, a.length), manual: Boolean(plan.order), energy: e, expanded, now: new Date(),
@@ -772,11 +787,17 @@ const list=a.length?todayList(plan,a.length):`<div class="card" style="text-alig
 return `<div class="${e==='low'?'low':''}"><div class="row" style="justify-content:space-between"><div><h1>${S.name?'Hi '+esc(S.name)+'. ':''}${E.t==='Low'?'A gentle day':E.t==='Okay'?'A steady day':'A big day'}</h1><p class="mut" style="font-size:1.25rem">${E.msg}</p></div><a class="b o" href="#/checkin">Change energy</a></div>
 <div class="grid g2" style="margin-top:16px"><div><div class="row" style="margin-bottom:12px;justify-content:space-between"><h2 style="margin:0;font-size:1.25rem">${e==='low'?'Your tiny steps':'Today’s tasks'}</h2><span aria-hidden="true" class="mut">${dn} of ${a.length} done</span></div><div class="prog" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="${a.length}" aria-valuenow="${dn}" style="margin-bottom:20px"><i style="width:${a.length?dn/a.length*100:0}%"></i></div>${list}
 ${a.length&&dn===a.length?'<div class="card" style="margin-top:20px"><h3>Today’s goal complete 🌸</h3><p class="mut" style="margin:0">Your plant is in full bloom. Rest well.</p></div>':''}
+fix/9-keyboard-screen-reader
+<p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…" aria-describedby="nt-error"><button class="b o" type="submit">Add</button></form><p id="nt-error" class="field-err" role="alert"></p>`:''}</div>
+<aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${studyRecommendations(plan.rows.map(row => row.task),S.completionHistory,S.hist).map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
+
 <p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…"><button class="b o" type="submit">Add</button></form>`:''}</div>
 <aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${suggestions.map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
+
 ${a.length?`<div class="card"><h3>${e==='low'&&!S.pomodoro?.customized?'One 10-minute step':'Focus block'}</h3><p class="mut">${e==='low'&&!S.pomodoro?.customized?'Just ten minutes. You can stop whenever.':'A customizable Pomodoro timer with breaks and session history.'}</p><a class="b" href="#/focus">Start ${activeFocusMinutes()}-min focus</a></div>`:''}
 ${e==='great'?`<div class="card ne"><h3>Stretch goal ✨</h3><p class="mut" style="margin:0">Explain one concept out loud in 5 minutes, no notes.</p></div><div class="card ne"><h3>🔥 ${S.streak||1}-day streak</h3><p class="mut" style="margin:0">Low days count too. Showing up is the point.</p></div>`:''}</aside></div></div>`},
 focus:()=>`<div class="fs"><div class="fs-inner">
+<h1 class="sr">Focus timer</h1>
 <div class="row pomo-modes" role="group" aria-label="Timer mode">
   <button type="button" class="chip" data-a="tmode" data-v="focus" aria-pressed="true">Focus</button>
   <button type="button" class="chip" data-a="tmode" data-v="shortBreak" aria-pressed="false">Short break</button>
@@ -785,7 +806,7 @@ focus:()=>`<div class="fs"><div class="fs-inner">
 <p id="mode" class="mut" style="font-size:1.25rem;font-weight:500">Focus time</p>
 <div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="var(--sage)" stroke-width="10"/><circle id="rg" cx="100" cy="100" r="90" fill="none" stroke="var(--btn)" stroke-width="10" stroke-linecap="round" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg><div class="in"><div class="tm" id="tm" role="timer" aria-live="off">--:--</div></div></div>
 <p id="fstats" class="mut fh-stats"></p>
-<p id="fm" class="mut" role="status" aria-live="polite" style="min-height:1.6em;margin-top:12px"></p>
+<p id="fm" class="mut" style="min-height:1.6em;margin-top:12px"></p>
 <div id="br" class="card" style="margin-bottom:16px" role="status" hidden></div>
 <div class="row fs-actions" style="justify-content:center">
   <button class="b" id="pb" data-a="pause">Pause</button>
@@ -812,14 +833,14 @@ const focusCard = (() => {
 })();
 if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${focusCard}`;
 const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
-return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${focusCard}`},
+return `<h1>Insights</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${focusCard}`},
 plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
-const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
+const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required aria-describedby="edit-error"><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
 return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut" style="font-size:1.25rem">Add, edit and reorder your own tasks. Today recommends 2 tasks on Low days and 4 on Okay days. Reordering here keeps your own list separate.</p>
 <form class="card single-task" data-a="single">
   <h2>Add a task</h2>
   <div class="row">
-    <label>Task<input id="single-title" name="t" type="text" required></label>
+    <label>Task<input id="single-title" name="t" type="text" required aria-describedby="new-error"></label>
     <label>Subject (optional)<input name="s" type="text"></label>
   </div>
   ${priorityFields()}
@@ -827,8 +848,8 @@ return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut"
   <button class="b" type="submit">Add task</button>
 </form>
 <details class="card ai-planner" id="ai-planner" ${aiState.open ? 'open' : ''}>${aiPlannerInner()}</details>
-<form data-a="bulk" class="card" style="margin-bottom:24px"><label class="f" for="bk">Add several tasks at once</label><p class="mut" style="font-size:.875rem;margin:0 0 8px">One per line. Optional format: <code>Subject: task | minutes | tiny first step</code></p><textarea id="bk" rows="5" placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"></textarea><div class="row" style="margin-top:12px"><button class="b" type="submit">Add tasks</button><button class="b o" type="button" data-a="demo">Load demo tasks</button></div></form>
-<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0;font-size:1.25rem">Your tasks (${S.tasks.length})</h2><span class="row"><button class="b o" data-a="rst">Reset progress</button><button class="b o" data-a="clr">${S._cf?'Tap again to delete all':'Clear all'}</button></span></div>
+<form data-a="bulk" class="card" style="margin-bottom:24px"><label class="f" for="bk">Add several tasks at once</label><p class="mut" id="bk-hint" style="font-size:.875rem;margin:0 0 8px">One per line. Optional format: <code>Subject: task | minutes | tiny first step</code></p><textarea id="bk" rows="5" aria-describedby="bk-hint bk-error" placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"></textarea><p id="bk-error" class="field-err" role="alert"></p><div class="row" style="margin-top:12px"><button class="b" type="submit">Add tasks</button><button class="b o" type="button" data-a="demo">Load demo tasks</button></div></form>
+<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 id="tasks-title" tabindex="-1" style="margin:0;font-size:1.25rem">Your tasks (${S.tasks.length})</h2><span class="row"><button class="b o" data-a="rst" id="reset-progress">Reset progress</button><button class="b o" data-a="clr" id="clear-all">${S._cf?'Tap again to delete all':'Clear all'}</button></span></div>
 ${S.tasks.length?`<ul class="tl">${S.tasks.map(row).join('')}</ul>`:'<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">📝</div><h2>No tasks yet</h2><p class="mut" style="margin:0">Paste a few lines above to get started.</p></div>'}
 ${subjectColorPanel()}
 ${completionLog()}
@@ -838,6 +859,13 @@ design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h
 /* ---- Router ---- */
 let T={on:false},lastStage=0;
 const NAVL=[['today','Today'],['plan','My tasks'],['week','Weekly plan'],['checkin','Check-in'],['insights','Insights'],['design','Design notes']];
+// Name each page in the title and on <main>, which receives focus after navigation.
+function namePage(v) {
+  const name = v === 'onboard' ? `Set up, step ${(S._ob || 0) + 1} of 3`
+    : v === 'focus' ? 'Focus timer' : NAVL.find(([route]) => route === v)?.[1];
+  document.title = name ? name + ' – Sprout' : 'Sprout – a study planner that adapts to your energy';
+  $('#main').setAttribute('aria-label', name || 'Welcome');
+}
 function draw(keep){reconcileDay();const r=location.hash.replace('#/','').split('?')[0];let v=V[r]?r:'';if((v==='today'||v==='focus')&&!S.energy){location.replace('#/checkin');return}
 const id=keep&&document.activeElement&&document.activeElement.id;clearInterval(T.iv);
 if(v==='focus'){
@@ -857,6 +885,9 @@ if(v==='focus'){
 $('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
+namePage(v);
+// The focus page covers the header, so keep hidden links out of the Tab order.
+$('#hd').toggleAttribute('inert', v === 'focus');
 if (v === 'week') mountWeek($('#week'), S, day, { esc, displayDate, save: persist, say, subjectKey });
 if (draft && $('#nt')) $('#nt').value = draft;
 if(v==='today')S._ls=stage();
@@ -999,10 +1030,10 @@ else if (a === 'energy') {
   save();
   location.hash = '#/today';
 }
-else if(a==='up'||a==='dn'){const i=S.tasks.findIndex(x=>x.id==v),j=a==='up'?i-1:i+1;if(j>=0&&j<S.tasks.length){S.tasks=moveTask(S.tasks,v,a==='up'?-1:1);save();draw(true);say('Moved '+(a==='up'?'up':'down'))}}
+else if(a==='up'||a==='dn'){const i=S.tasks.findIndex(x=>x.id==v),j=a==='up'?i-1:i+1;if(j>=0&&j<S.tasks.length){S.tasks=moveTask(S.tasks,v,a==='up'?-1:1);save();draw(true);focusFirst((a==='up'?'#u':'#n')+v,(a==='up'?'#n':'#u')+v);say('Moved '+(a==='up'?'up':'down'))}}
 else if(a==='ed'){S._ed=+v;draw(true);$('#e1').focus()}
-else if(a==='cx'){S._ed=null;draw(true)}
-else if(a==='del'){const t=S.tasks.find(x=>x.id==v);S.tasks=deleteTask(S.tasks,v);save();draw(true);say('Deleted '+t.t)}
+else if(a==='cx'){const id=S._ed;S._ed=null;draw(true);focusFirst('#ed'+id)}
+else if(a==='del'){const i=S.tasks.findIndex(x=>x.id==v),t=S.tasks[i];S.tasks=deleteTask(S.tasks,v);save();draw(true);const next=S.tasks[i]||S.tasks[i-1];focusFirst(next?'#ed'+next.id:'#tasks-title','#tasks-title');say('Deleted '+t.t)}
 else if(a==='rst'){
   const now = new Date();
   reconcileDay(now);
@@ -1039,6 +1070,8 @@ else if(a==='ai-remove-item'){
   aiState.draft.items.splice(Number(v),1);
   aiState.open=true;
   refreshAiPlanner();
+  const left=aiState.draft.items.length;
+  focusFirst(left?`[data-a="ai-remove-item"][data-v="${Math.min(Number(v),left-1)}"]`:'[data-a="ai-regenerate"]');
   say('Draft task removed');
 }
 else if(a==='ai-discard'){
@@ -1144,8 +1177,10 @@ else if(a==='brk'){
   persistActiveTimer();
   const fm=$('#fm');if(fm){fm.textContent='';fm.classList.remove('fm-done')}
   const mins=Math.round(T.total/60);
+  const fromReminder=b.closest('#br');
   say(wasFocus?`${T.breakType==='long'?'Long':'Short'} break started. ${mins} minutes.`:'Back to focus.');
   paint();
+  if(fromReminder)$('#pb').focus();
 }
 else if(a==='pomo-reset'){
   S.pomodoro={...DEFAULT_POMODORO};
@@ -1156,6 +1191,7 @@ else if(a==='pomo-reset'){
     save();
   }
   const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
+  focusFirst('#pomo-reset');
   const fm=$('#fm');if(fm){fm.textContent='Timer durations reset to defaults.';fm.classList.remove('fm-done')}
   say('Timer durations reset to defaults');
   paint();
@@ -1173,6 +1209,7 @@ else if(a==='fh-confirm-clear'){
   save();
   const fh=$('#focus-history');if(fh)fh.innerHTML=focusHistoryInner();
   const fstats=$('#fstats');if(fstats)fstats.textContent=focusStatsText();
+  focusFirst('#focus-history summary');
   say('Focus session history cleared');
 }
 else if(a==='fh-cancel-clear'){
@@ -1192,6 +1229,7 @@ else if(a==='notify-perm'){
   try{
     Promise.resolve(Notification.requestPermission()).then(permission=>{
       const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
+      if(document.activeElement===document.body)focusFirst('#notify-perm-btn','#timer-settings summary');
       say(permission==='granted'?'Browser notifications enabled':'Browser notifications not enabled');
     }).catch(()=>{
       const ts=$('#timer-settings');if(ts)ts.innerHTML=focusSettingsInner();
@@ -1291,6 +1329,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input',e=>{
   const t=e.target;
+  if(t.id==='nt'||t.id==='bk'){fieldError(t);return}
   if(t.id==='ai-goals'){aiState.goals=t.value;return}
   if(t.id==='ai-hours'){aiState.availableHours=t.value;return}
   if(t.id==='ai-energy'){aiState.energy=t.value;return}
@@ -1315,8 +1354,8 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('toggle',e=>{if(e.target.id==='ai-planner')aiState.open=e.target.open},true);
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,a=f.dataset.a;
-if(a==='add'){const n=parse($('#nt').value);if(!n.length)return;S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')}
-else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){say('Type at least one task, one per line');$('#bk').focus();return}S.tasks.push(...n);save();draw(true);say(n.length+' tasks added')}
+if(a==='add'){const n=parse($('#nt').value);if(!n.length){fieldError($('#nt'),'Enter a task name.');return}S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')}
+else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){fieldError($('#bk'),'Type at least one task, one per line.');return}S.tasks.push(...n);save();draw(true);$('#bk').focus();say(n.length+' tasks added')}
 else if(a==='save'||a==='single') saveTask(f);
 else if(a==='pomo-save'){
   const errEl=f.querySelector('#pomo-error');
@@ -1351,7 +1390,23 @@ else if(a==='pomo-save'){
 }
 else if(a==='ai-generate') runAiGeneration();
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&T.on&&!$('#ap').open)location.hash='#/today'});
+document.addEventListener('keydown',e=>{
+  // Escape leaves the timer, but not while someone is using its settings or history.
+  if(e.key==='Escape'&&T.on&&!$('#ap').open&&!e.target.closest?.('.fs-panels'))location.hash='#/today';
+  const step={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];
+  if(!step||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!e.target.matches?.('[role="radio"]'))return;
+  e.preventDefault();
+  const radios=[...e.target.closest('[role="radiogroup"]').querySelectorAll('[role="radio"]')];
+  const next=radios[(radios.indexOf(e.target)+step+radios.length)%radios.length];
+  next.focus();
+  next.click();
+});
+// The router owns the hash, so move focus here instead of following "#main".
+$('.skip').addEventListener('click',e=>{e.preventDefault();$('#main').focus();$('#main').scrollIntoView()});
+// Keep focused controls clear of the sticky header, whose height varies with wrapping and text size.
+if(typeof ResizeObserver!=='undefined'){
+  new ResizeObserver(()=>{document.documentElement.style.scrollPaddingTop=$('#hd').offsetHeight+12+'px'}).observe($('#hd'));
+}
 addEventListener('pageshow', watchMidnight);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) watchMidnight();
@@ -1395,7 +1450,6 @@ if (item && !item.querySelector('.subject-color-error')) {
     item.appendChild(message);
     input.setAttribute('aria-describedby', message.id);
 }
-say('Invalid color. Enter a six-digit HEX color.');
       return;
     }
     input.removeAttribute('aria-invalid');
