@@ -1,4 +1,3 @@
-
 :root {
   --bg: #fbf6ec;
   --card: #fff;
@@ -1947,3 +1946,10 @@ code{background:var(--sage);padding:1px 6px;border-radius:6px}
     flex: 1 1 140px;
   }
 }
+
+.study-pick{display:block;margin:0 auto 12px;max-width:320px}
+.study-pick select{display:block;width:100%}
+.subj-list{list-style:none;padding:0}
+.subj-list li{display:grid;grid-template-columns:1fr auto;gap:4px 12px;margin-bottom:12px}
+.subj-bar{grid-column:1/-1;height:10px;background:var(--sage);border-radius:5px;overflow:hidden}
+.subj-bar span{display:block;height:100%}

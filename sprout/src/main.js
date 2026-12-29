@@ -17,6 +17,7 @@ import {
   syncTimer, elapsedSessionSeconds, recordFocusSession, sanitizeActiveTimer,
   filterFocusHistory, summarizeFocusHistory, formatTime,
 } from "./focus-timer.js";
+import { weeklySubjectStats, formatStudyTime } from "./subject-stats.js";
 import { MAX_REMIND_MINUTES, normalizeReminder, trackFocus, shouldRemind, dismissReminder } from "./break-reminder.js";
 import {
   MIN_AVAILABLE_HOURS, MAX_AVAILABLE_HOURS, MAX_GOALS_LENGTH,
@@ -570,6 +571,31 @@ function focusHistoryInner() {
     ${clearControls}`;
 }
 
+function studyPicker() {
+  const open = S.tasks.filter(t => !t.done);
+  const linked = open.some(t => t.id === T.taskId);
+  const current = !linked && T.subject ? `<option value="keep" selected>${esc(T.subject)}</option>` : '';
+  return `<label class="study-pick">Studying
+    <select id="study-task"><option value="">No subject</option>${current}${open.map(t =>
+      `<option value="${esc(t.id)}" ${t.id === T.taskId ? 'selected' : ''}>${esc(t.t)} (${esc(t.s || 'General')})</option>`).join('')}</select></label>`;
+}
+
+function subjectCard() {
+  const history = Array.isArray(S.focusHistory) ? S.focusHistory : [];
+  const stats = weeklySubjectStats(history, [...S.subs, ...S.tasks.map(t => t.s || 'General')], day);
+  const max = Math.max(stats.unassigned, ...stats.rows.map(r => r.seconds), 1);
+  const bar = (name, seconds) => `<li><span>${esc(name)}</span><span class="mut">${formatStudyTime(seconds)}</span>
+    <span class="subj-bar" aria-hidden="true"><span style="width:${seconds / max * 100}%;background:${esc(S.subjectColors?.[subjectKey(name)] || 'var(--btn)')}"></span></span></li>`;
+  const summary = stats.total
+    ? `<p>${formatStudyTime(stats.total)} studied on ${stats.daysStudied} of the last 7 days.</p>
+      ${stats.most.length ? `<p>Most studied: <b>${esc(stats.most.join(', '))}</b>${stats.least.length ? `. Least studied: <b>${esc(stats.least.join(', '))}</b>` : ''}</p>` : ''}`
+    : '<p class="mut">No study time in the last 7 days. Pick a task on the Focus screen to start tracking.</p>';
+  return `<div class="card" style="margin-top:24px" id="insights-subjects">
+    <h2 style="font-size:1.25rem">Last 7 days by subject</h2>${summary}
+    <ul class="subj-list">${stats.rows.map(r => bar(r.name, r.seconds)).join('')}${stats.unassigned ? bar('Unassigned', stats.unassigned) : ''}</ul>
+  </div>`;
+}
+
 function focusSettingsInner() {
   const p = normalizePomodoroSettings(S.pomodoro);
   const focusVal = activeFocusMinutes();
@@ -893,7 +919,6 @@ const list=a.length?todayList(plan,a.length):`<div class="card" style="text-alig
 return `<div class="${e==='low'?'low':''}"><div class="row" style="justify-content:space-between"><div><h1>${S.name?'Hi '+esc(S.name)+'. ':''}${E.t==='Low'?'A gentle day':E.t==='Okay'?'A steady day':'A big day'}</h1><p class="mut" style="font-size:1.25rem">${E.msg}</p></div><a class="b o" href="#/checkin">Change energy</a></div>
 <div class="grid g2" style="margin-top:16px"><div><div class="row" style="margin-bottom:12px;justify-content:space-between"><h2 style="margin:0;font-size:1.25rem">${e==='low'?'Your tiny steps':'Today’s tasks'}</h2><span aria-hidden="true" class="mut">${dn} of ${a.length} done</span></div><div class="prog" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="${a.length}" aria-valuenow="${dn}" style="margin-bottom:20px"><i style="width:${a.length?dn/a.length*100:0}%"></i></div>${list}
 ${a.length&&dn===a.length?'<div class="card" style="margin-top:20px"><h3>Today’s goal complete 🌸</h3><p class="mut" style="margin:0">Your plant is in full bloom. Rest well.</p></div>':''}
-fix/9-keyboard-screen-reader
 <p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…" aria-describedby="nt-error"><button class="b o" type="submit">Add</button></form><p id="nt-error" class="field-err" role="alert"></p>`:''}</div>
 <aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${studyRecommendations(plan.rows.map(row => row.task),S.completionHistory,S.hist).map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
 
@@ -910,6 +935,7 @@ focus:()=>`<div class="fs"><div class="fs-inner">
   <button type="button" class="chip" data-a="tmode" data-v="longBreak" aria-pressed="false">Long break</button>
 </div>
 <p id="mode" class="mut" style="font-size:1.25rem;font-weight:500">Focus time</p>
+${studyPicker()}
 <div class="ring"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90" fill="none" stroke="var(--sage)" stroke-width="10"/><circle id="rg" cx="100" cy="100" r="90" fill="none" stroke="var(--btn)" stroke-width="10" stroke-linecap="round" stroke-dasharray="565.5" stroke-dashoffset="0"/></svg><div class="in"><div class="tm" id="tm" role="timer" aria-live="off">--:--</div></div></div>
 <p id="fstats" class="mut fh-stats"></p>
 <p id="fm" class="mut" style="min-height:1.6em;margin-top:12px"></p>
@@ -937,9 +963,9 @@ const focusCard = (() => {
     <ol class="fh-list">${list.slice().reverse().slice(0, 10).map(entry => `<li><b>${entry.durationMinutes}-min focus</b> · <span class="mut">${esc(displaySessionTime(entry.completedAt))}</span></li>`).join('')}</ol>
   </div>`;
 })();
-if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${achievementSection()}${focusCard}`;
+if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${subjectCard()}${achievementSection()}${focusCard}`;
 const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
-return `<h1>Insights</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${achievementSection()}${focusCard}`},
+return `<h1>Insights</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${subjectCard()}${achievementSection()}${focusCard}`},
 
 plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
 const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required aria-describedby="edit-error"><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
@@ -992,7 +1018,6 @@ if(v==='focus'){
 $('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
- feat/achievements
 if (v === 'week') mountWeek($('#week'), S, day, {
   esc, displayDate, save: persist, say, subjectKey,
   onPlanUpdate: () => {
@@ -1007,7 +1032,6 @@ if (v === 'week') mountWeek($('#week'), S, day, {
 namePage(v);
 // The focus page covers the header, so keep hidden links out of the Tab order.
 $('#hd').toggleAttribute('inert', v === 'focus');
-if (v === 'week') mountWeek($('#week'), S, day, { esc, displayDate, save: persist, say, subjectKey });
 
 if (draft && $('#nt')) $('#nt').value = draft;
 if(v==='today')S._ls=stage();
@@ -1701,4 +1725,11 @@ document.addEventListener('click', e => {
 
     document.querySelectorAll('[data-subject-hex]')
         .forEach(clearSubjectColorError);
+});
+document.addEventListener('change', e => {
+  if (e.target.id !== 'study-task' || e.target.value === 'keep') return;
+  const task = S.tasks.find(t => String(t.id) === e.target.value);
+  T.taskId = task?.id;
+  T.subject = task ? String(task.s || 'General').trim() || 'General' : undefined;
+  persistActiveTimer();
 });
