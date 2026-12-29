@@ -30,6 +30,15 @@ _Add your screenshots to a `docs/` folder with these file names._
 - **Design decisions page** for judges
 - Empty, loading and storage-error states
 
+## Personalized study recommendations
+
+**Today** suggests one unfinished task from your visible goal and explains why.
+Your manual order takes precedence. In automatic order, when urgency, priority,
+deadline and energy suitability tie, Sprout favours the subject with more
+recorded completions (at least three across two local dates). With too little
+history or a tie, the existing order wins. You can still choose any task or
+show more tasks. Suggestions stay on this device and never reorder your list.
+
 ## Weekly plan
 
 Open **Weekly plan** and set your study minutes for each day (0 for a day off). Choose subject priorities and optional energy preferences, then select **Generate plan**. Auto uses today's dated check-in, then patterns from the previous 28 days. Sprout keeps the latest check-in per day for up to 29 dates, including today. A weekday needs at least two dated observations. Completed focus sessions fill gaps in daily logs. Ties and missing evidence are neutral.
