@@ -1,4 +1,5 @@
 import "./style.css";
+import { mountWeek } from './weekly-view.js';
 import { recommendations, moveRecommendation, taskPriority, deadlineInfo } from './prioritization.js';
 import { taskDeadline, scheduleTask, removeSchedule, localDateKey, rollover, isDue, occurrenceKey, completeOccurrence, undoCompletion } from './recurrence.js';
 import { recordCompletion, studyRecommendations } from "./recommendations.js";
@@ -121,6 +122,9 @@ function subjectColorPanel() {
 
 function save(){
   if (S.recommendationOrder && day) S.recommendationOrder = todayPlan().order;
+  persist();
+}
+function persist() {
   if (!saveState(localStorage, S, KEY)) $('#err').hidden = false;
 }
 const SEED=[['Biology','Summarise Chapter 4','Read just the first page of Chapter 4'],['Maths','Practise 5 integration problems','Solve one worked example'],['History','Outline your essay introduction','Write one opening sentence'],['Physics','Review lab notes','Skim your lab notes once'],['English','Annotate the assigned poem','Underline three lines that stand out'],['Chemistry','Make 20 flashcards','Make 5 flashcards'],['CS','Debug assignment 3','Re-read the error message and note one clue']].map(x=>({s:x[0],t:x[1],tiny:x[2],done:false}));
@@ -157,7 +161,7 @@ function watchMidnight() {
   if (T.on && T.run) tick();
   // Keep an active focus session or an in-progress edit intact.
   if (!changed) return;
-  if (location.hash.split('?')[0] === '#/today') draw(true);
+  if (['#/today', '#/week'].includes(location.hash.split('?')[0])) draw(true);
   // Refresh only read-only rows. Rebuilding My tasks would discard open forms.
   for (const row of document.querySelectorAll('[data-summary]')) {
     row.innerHTML = planSummary(S.tasks[row.dataset.summary]);
@@ -356,7 +360,7 @@ function recordSessionIfNeeded(status = 'completed') {
   const result = recordFocusSession(S.focusHistory, T, {
     now,
     dateKey: day,
-    energy: S.energy,
+    energy: S.energyDate === day ? S.energy : undefined,
     status,
   });
   if (!result.entry) return null;
@@ -752,6 +756,7 @@ if (editing) S.tasks[S.tasks.indexOf(previous)] = task;
 }
 
 const V={
+week: () => '<div id="week"></div>',
 '':()=>`<div class="grid hero"><div><p class="mut" style="font-weight:500">An adaptive study planner</p><h1>Study at the pace your energy allows.</h1><p style="font-size:1.25rem" class="mut">Sprout reshapes your day around how you feel. No guilt-trip task lists, just the right amount for today.</p><div class="row"><button class="b" data-a="demo">Try the demo</button><a class="b o" href="#/onboard">Start fresh</a></div></div><div class="pl" aria-hidden="true"><svg class="sway" viewBox="0 0 200 240" style="max-width:320px">${plant(4).replace(/^<svg[^>]*>/,'').replace('</svg>','')}</svg></div></div>
 <section style="margin-top:64px" aria-labelledby="h-how"><h2 id="h-how">How it works</h2><div class="grid g3">${[['Check in','Tell Sprout your energy: Low, Okay or Great. It takes five seconds.'],['Get your plan','Low days show two tiny steps. Great days unlock the full list and a stretch goal.'],['Watch it grow','Every finished task grows your plant through five stages. Gentle feedback, no streak shame.']].map((x,i)=>`<div class="card"><div class="num" aria-hidden="true">${i+1}</div><h3>${x[0]}</h3><p class="mut">${x[1]}</p></div>`).join('')}</div></section>
 <section style="margin-top:64px" aria-labelledby="h-a11y"><h2 id="h-a11y">Accessibility is the core, not an add-on</h2><div class="grid g3">${[['Dyslexia-friendly mode','Roomier spacing and an easy-to-read typeface.'],['Your text size','Scale text up or down and it stays that way.'],['High contrast + calm mode','Stronger contrast, and a mode that hides everything non-essential.'],['Reduced motion','Respects your system setting and has its own switch.'],['Keyboard and screen reader ready','Skip link, focus rings, live timer announcements.'],['Never colour alone','Every state also has a label, icon or pattern.']].map(x=>`<div class="card" style="padding:20px"><h3>${x[0]}</h3><p class="mut" style="margin:0">${x[1]}</p></div>`).join('')}</div></section>
@@ -829,7 +834,7 @@ design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h
 };
 /* ---- Router ---- */
 let T={on:false},lastStage=0;
-const NAVL=[['today','Today'],['plan','My tasks'],['checkin','Check-in'],['insights','Insights'],['design','Design notes']];
+const NAVL=[['today','Today'],['plan','My tasks'],['week','Weekly plan'],['checkin','Check-in'],['insights','Insights'],['design','Design notes']];
 function draw(keep){reconcileDay();const r=location.hash.replace('#/','').split('?')[0];let v=V[r]?r:'';if((v==='today'||v==='focus')&&!S.energy){location.replace('#/checkin');return}
 const id=keep&&document.activeElement&&document.activeElement.id;clearInterval(T.iv);
 if(v==='focus'){
@@ -849,6 +854,7 @@ if(v==='focus'){
 $('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
+if (v === 'week') mountWeek($('#week'), S, day, { esc, displayDate, save: persist, say, subjectKey });
 if (draft && $('#nt')) $('#nt').value = draft;
 if(v==='today')S._ls=stage();
 if(v==='focus'){
@@ -936,7 +942,7 @@ const parse = txt => {
   const id = freshId();
   return parseTasks(txt, () => id);
 };
-function logDay(d){const k=localDateKey(d);S.hist=S.hist.filter(x=>x.k!==k);S.hist.push({k,d:d.toLocaleDateString('en-US',{weekday:'short'}),e:EN[S.energy].t,n:shown().filter(x=>x.done).length});S.hist=S.hist.slice(-7)}
+function logDay(d){const k=localDateKey(d);S.hist=S.hist.filter(x=>x.k!==k);S.hist.push({k,d:d.toLocaleDateString('en-US',{weekday:'short'}),e:EN[S.energy].t,energyVerified:S.energyDate===k,n:shown().filter(x=>x.done).length});S.hist=S.hist.slice(-7)}
 function demo(){S.recommendationOrder=null;expanded=false;const firstId=freshId();S.completionHistory=[];S.name=S.name||'Alex';S.subs=S.subs.length?S.subs:['Biology','Maths','Physics'];S.tasks=SEED.map((t,i)=>({...t,id:firstId+i}));S.hist=HIST;S.streak=4;S.energy=null;save();location.hash='#/checkin';draw()}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
 if(a==='demo')demo();
@@ -979,7 +985,17 @@ else if(a==='rec-up'||a==='rec-down'){
   if (!button || button.disabled) document.getElementById('c' + moved.task.id)?.focus();
   say('Moved ' + moved.task.t + (direction < 0 ? ' up' : ' down'));
 }
-else if(a==='energy'){expanded=false;S.energy=v;save();location.hash='#/today'}
+else if (a === 'energy') {
+  expanded = false;
+  S.energy = v;
+  S.energyDate = localDateKey(new Date());
+  // Insights retains seven activity days. Keep today's check-in and up to 28 prior dates separately.
+  const previous = Array.isArray(S.energyCheckins) ? S.energyCheckins : [];
+  S.energyCheckins = previous.filter(row => row?.k !== S.energyDate).slice(-28);
+  S.energyCheckins.push({ k: S.energyDate, e: v });
+  save();
+  location.hash = '#/today';
+}
 else if(a==='up'||a==='dn'){const i=S.tasks.findIndex(x=>x.id==v),j=a==='up'?i-1:i+1;if(j>=0&&j<S.tasks.length){S.tasks=moveTask(S.tasks,v,a==='up'?-1:1);save();draw(true);say('Moved '+(a==='up'?'up':'down'))}}
 else if(a==='ed'){S._ed=+v;draw(true);$('#e1').focus()}
 else if(a==='cx'){S._ed=null;draw(true)}
