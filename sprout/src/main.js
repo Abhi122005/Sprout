@@ -9,7 +9,11 @@ import {
 } from './achievements.js';
 import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask, taskKey, findDuplicateTasks } from "./planner.js";
 import { loadState, saveState } from "./storage.js";
+ feat/30-cloud-sync
 import { initCloudSync } from "./account.js";
+
+import { createStudyBackup, importStudyBackup } from "./data-backup.js";
+
 import {
   DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
   MIN_LONG_BREAK_INTERVAL, MAX_LONG_BREAK_INTERVAL,
@@ -183,6 +187,32 @@ function focusFirst(...selectors) {
   for (const selector of selectors) {
     const el = $(selector);
     if (el && !el.disabled) return el.focus();
+  }
+}
+const dialogOpeners = new WeakMap();
+const dialogFocusable = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+function focusableInDialog(dialog) {
+  return [...dialog.querySelectorAll(dialogFocusable)]
+    .filter(el => !el.hidden && !el.closest('[hidden]'));
+}
+function openDialog(dialog, onConfirm) {
+  const opener = document.activeElement;
+  dialogOpeners.set(dialog, opener);
+  dialog.returnValue = '';
+  dialog.addEventListener('close', () => {
+    const target = dialogOpeners.get(dialog);
+    dialogOpeners.delete(dialog);
+    if (dialog.returnValue === 'confirm' && onConfirm) {
+      onConfirm();
+      if (document.activeElement === document.body) $('#main').focus({ preventScroll: true });
+      return;
+    }
+    if (target?.isConnected) target.focus();
+    else if (document.activeElement === document.body) $('#main').focus({ preventScroll: true });
+  }, { once: true });
+  if (!dialog.open) dialog.showModal();
+  if (!dialog.contains(document.activeElement)) {
+    (dialog.querySelector('[autofocus]') || focusableInDialog(dialog)[0])?.focus();
   }
 }
 // Show (or clear, with no message) an error tied to its field by aria-describedby.
@@ -595,7 +625,13 @@ function recordSessionIfNeeded(status = 'completed') {
     energy: S.energyDate === day ? S.energy : undefined,
     status,
   });
-  if (!result.entry) return null;
+  if (!result.entry) {
+    if (result.timer !== T && result.timer?.recorded) {
+      T = result.timer;
+      persistActiveTimer();
+    }
+    return null;
+  }
   S.focusHistory = result.history;
   T = result.timer;
   S._fhcf = false;
@@ -914,11 +950,7 @@ function confirmDuplicateTasks(candidates, action, proceed, ignoreId = null) {
     <ul>${unique.map(task => `<li><b>${esc(task.t)}</b> <span class="mut">${esc(task.s || 'General')}</span></li>`).join('')}</ul>
     <p class="mut">You can still ${action.toLowerCase()} ${unique.length === 1 ? 'it' : 'them'} if this is intentional.</p>`;
   $('#dup-confirm').textContent = action + ' anyway';
-  dialog.returnValue = '';
-  dialog.addEventListener('close', () => {
-    if (dialog.returnValue === 'confirm') proceed();
-  }, { once: true });
-  dialog.showModal();
+  openDialog(dialog, proceed);
 }
 
 function saveTask(form) {
@@ -1065,7 +1097,7 @@ focus:()=>`<div class="fs"><div class="fs-inner">
   <details class="card fs-panel" id="timer-settings">${focusSettingsInner()}</details>
   <details class="card fs-panel" id="focus-history">${focusHistoryInner()}</details>
 </div>
-<p class="row" style="justify-content:center;margin-top:16px"><button class="lnk" data-a="ap">Accessibility</button></p>
+<p class="row" style="justify-content:center;margin-top:16px"><button type="button" class="lnk" data-a="ap" aria-haspopup="dialog"><span aria-hidden="true">♿</span> Accessibility</button></p>
 </div></div>`,
 insights:()=>{const H=S.hist;
 const focusCard = (() => {
@@ -1101,6 +1133,16 @@ return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut"
 ${S.tasks.length?`<ul class="tl">${S.tasks.map(row).join('')}</ul>`:'<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">📝</div><h2>No tasks yet</h2><p class="mut" style="margin:0">Paste a few lines above to get started.</p></div>'}
 ${subjectColorPanel()}
 ${completionLog()}
+<section class="card" style="margin-top:24px" aria-labelledby="backup-title">
+  <h2 id="backup-title" style="font-size:1.25rem;margin-top:0">Backup &amp; restore</h2>
+  <p class="mut" style="margin:0 0 12px">Export a JSON backup of your study data, or restore a validated backup without overwriting existing data on errors.</p>
+  <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">
+    <button class="b o" type="button" id="export-backup" data-a="export-backup">Export backup (JSON)</button>
+    <label class="b o" for="import-backup-file" style="cursor:pointer">Import backup (JSON)</label>
+    <input id="import-backup-file" type="file" accept=".json,application/json" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)" />
+  </div>
+  <div id="backup-feedback" style="margin-top:12px"></div>
+</section>
 <div class="row" style="margin-top:24px"><a class="b o" href="#/onboard">Edit my name, subjects and study time</a><a class="b" href="#/checkin">Back to my day</a></div></div>`},
 design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h2>The problem</h2><p>Students abandon planners because long lists feel like accusations on low-energy days. Guilt leads to avoidance, avoidance leads to quitting.</p><h2>Personas</h2><div class="grid"><div class="card"><h3>Meera, 19, first-year engineering</h3><p class="mut" style="margin:0">Juggles six subjects and variable sleep. Needs permission to do less on bad days without feeling behind.</p></div><div class="card"><h3>Sam, 21, dyslexia, final-year</h3><p class="mut" style="margin:0">Dense screens tire him. Needs adjustable type, spacing and a way to hide clutter.</p></div></div><h2 style="margin-top:32px">Why each choice</h2><ul><li><b>Energy check-in first:</b> the plan follows the person, not the reverse.</li><li><b>Max two tiny steps on Low days:</b> lowers the barrier to starting; whitespace and soft surfaces lower visual load.</li><li><b>A plant, not a score:</b> growth feedback rewards progress without punishing missed days.</li><li><b>Accessibility panel on every page:</b> settings persist and include dyslexia mode, text size, high contrast, reduced motion and calm mode.</li><li><b>Never colour alone:</b> chips show ✓, done tasks show “Done ✓”, chart bars carry letters and patterns.</li><li><b>Your tasks, your words:</b> add many tasks at once, edit any detail and reorder; the top of the list is what appears on Low days.</li><li><b>Focus mode:</b> one number, big and readable; a break button removes the guilt of stopping.</li></ul></div>`
 };
@@ -1130,7 +1172,7 @@ if(v==='focus'){
 }else{
   T={on:false};
 }
-$('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
+$('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button type="button" class="lnk" data-a="ap" aria-haspopup="dialog"><span aria-hidden="true">♿</span> Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button type="button" class="lnk" data-a="ap" aria-haspopup="dialog"><span aria-hidden="true">♿</span> Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
 if (v === 'week') mountWeek($('#week'), S, day, {
@@ -1197,11 +1239,14 @@ function paint(){
 let lastAnnouncedMinute = null;
 function tickCompletion(){
   if(T.mode==='focus'){
-    recordSessionIfNeeded('completed');
-    const nextKind=recommendedBreakType(T);
-    const nextMins=Math.round((nextKind==='long'?T.longBreak:T.shortBreak)/60);
-    notifyCompletion(`Focus session complete. Nice work! Ready for a ${nextMins}-minute ${nextKind} break?`);
-  }else{
+    const entry=recordSessionIfNeeded('completed');
+    if(entry){
+      const nextKind=recommendedBreakType(T);
+      const nextMins=Math.round((nextKind==='long'?T.longBreak:T.shortBreak)/60);
+      notifyCompletion(`Focus session complete. Nice work! Ready for a ${nextMins}-minute ${nextKind} break?`);
+    }
+  }else if(!T.recorded){
+    T={...T,recorded:true};
     notifyCompletion('Break over. Ready when you are.');
   }
   clearInterval(T.iv);
@@ -1258,7 +1303,7 @@ function showUndoToast(task, occurrence) {
   toast.setAttribute('role', 'status');
   toast.innerHTML = `<span>Completed <b>${esc(task.t)}</b></span>
     <div class="row" style="gap:8px">
-      <button type="button" class="b o" data-a="undo-tog">Undo</button>
+      <button type="button" class="b o" data-a="undo-tog" aria-label="Undo completing ${esc(task.t)}">Undo</button>
       <button type="button" class="lnk" data-a="undo-dismiss" aria-label="Dismiss notification">✕</button>
     </div>`;
   document.body.appendChild(toast);
@@ -1299,7 +1344,7 @@ else if (a === 'undo-dismiss') {
 }
 
 
-else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+else if(a==='ap'){panel();openDialog($('#ap'))}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
 else if(a==='dup-confirm')$('#dup-dialog').close('confirm')
 else if(a==='dup-cancel')$('#dup-dialog').close('cancel')
 else if(a==='clearDeadline'){
@@ -1495,6 +1540,21 @@ else if(a==='wl-restore'){
   draw(true);
   focusFirst('#workload-title', '#main');
   say('Dismissed workload suggestions restored');
+}
+else if(a==='export-backup'){
+  const backup = createStudyBackup(S);
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `sprout-backup-${localDateKey()}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  const fb = $('#backup-feedback');
+  if (fb) fb.innerHTML = '<p role="status" class="mut" style="margin:0">Backup downloaded.</p>';
+  say('Study backup downloaded');
 }
 else if(a==='br-dismiss'){
   S.breakReminder=dismissReminder(S.breakReminder);
@@ -1738,8 +1798,31 @@ else if(a==='pomo-save'){
 else if(a==='ai-generate') runAiGeneration();
 });
 document.addEventListener('keydown',e=>{
+  const dialog = [...document.querySelectorAll('dialog[open]')].pop();
+  if (dialog) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      dialog.close('cancel');
+      return;
+    }
+    if (e.key === 'Tab') {
+      const items = focusableInDialog(dialog);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    }
+    return;
+  }
   // Escape leaves the timer, but not while someone is using its settings or history.
+ feat/30-cloud-sync
   if(e.key==='Escape'&&T.on&&!$('dialog[open]')&&!e.target.closest?.('.fs-panels'))location.hash='#/today';
+
+  if(e.key==='Escape'&&T.on&&!e.target.closest?.('.fs-panels'))location.hash='#/today';
+
   const step={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];
   if(!step||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!e.target.matches?.('[role="radio"]'))return;
   e.preventDefault();
@@ -1788,6 +1871,33 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const input = e.target;
+  if (input.id === 'import-backup-file') {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    file.text().then(raw => {
+      const result = importStudyBackup(localStorage, raw, DEF, KEY);
+      if (!result.ok) {
+        const fb = $('#backup-feedback');
+        if (fb) {
+          fb.innerHTML = `<div role="alert" class="field-err"><p style="margin:0 0 6px"><strong>Import rejected — your existing data was not changed.</strong></p><ul style="margin:0;padding-left:20px">${result.errors.map(err => `<li>${esc(err)}</li>`).join('')}</ul></div>`;
+        }
+        say('Backup import failed. Existing data unchanged.');
+        return;
+      }
+      S = result.data;
+      apply();
+      draw(true);
+      const fb = $('#backup-feedback');
+      if (fb) fb.innerHTML = '<p role="status" class="mut" style="margin:0">Backup imported successfully.</p>';
+      say('Backup imported successfully');
+    }).catch(() => {
+      const fb = $('#backup-feedback');
+      if (fb) fb.innerHTML = '<p role="alert" class="field-err" style="margin:0">Could not read the selected backup file. Your existing data was not changed.</p>';
+      say('Could not read backup file');
+    });
+    return;
+  }
   if (input.hasAttribute('data-subject-hex')) {
     const key = input.dataset.subjectHex;
     if (!validColor(input.value)) {
