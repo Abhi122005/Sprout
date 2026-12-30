@@ -2,7 +2,7 @@ import "./style.css";
 import { recommendations, moveRecommendation, taskPriority, deadlineInfo } from './prioritization.js';
 import { taskDeadline, scheduleTask, removeSchedule, localDateKey, rollover, isDue, occurrenceKey, completeOccurrence, undoCompletion } from './recurrence.js';
 import { recordCompletion, studyRecommendations } from "./recommendations.js";
-import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask } from "./planner.js";
+import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask, filterAndSortTasks } from "./planner.js";
 import { loadState, saveState } from "./storage.js";
 import {
   DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
@@ -31,6 +31,15 @@ const KEY='sprout.v1',DEF={
   subjectColors:{}
 };
 let S=loadState(localStorage,DEF,KEY);
+let taskFilters = {
+  search: '',
+  subject: 'all',
+  status: 'all',
+  priorities: ['low', 'medium', 'high'],
+  sortDuration: 'default',
+  sortPriority: 'default'
+};
+
 const palette = ['#3976b8','#8b5ca8','#38845b','#b36b25','#b34f70','#237f86','#886b36','#635bc0','#a54b3c','#526b80'];
 const subjectKey = subject => String(subject || 'General').trim().toLowerCase() || 'general';
 const validColor = color => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
@@ -422,7 +431,7 @@ function focusHistoryInner() {
       <option value="interrupted" ${fhFilter.status === 'interrupted' ? 'selected' : ''}>Interrupted</option>
       <option value="cancelled" ${fhFilter.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
     </select></label>
-    ${hasFilter ? '<button type="button" class="lnk" data-a="fh-reset-filters">Clear filters</button>' : ''}
+    ${hasFilter ? '<button type="button" id="clear-task-filters-btn" class="lnk" data-a="fh-reset-filters">Clear filters</button>' : ''}
   </div>`;
   const items = filtered.slice().reverse().slice(0, 20).map(formatSessionEntry).join('');
   const listMarkup = filtered.length
@@ -648,25 +657,323 @@ const focusCard = (() => {
 if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${focusCard}`;
 const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
 return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${focusCard}`},
-plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
-const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
-return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut" style="font-size:1.25rem">Add, edit and reorder your own tasks. Today recommends 2 tasks on Low days and 4 on Okay days. Reordering here keeps your own list separate.</p>
-<form class="card single-task" data-a="single">
-  <h2>Add a task</h2>
-  <div class="row">
-    <label>Task<input id="single-title" name="t" type="text" required></label>
-    <label>Subject (optional)<input name="s" type="text"></label>
-  </div>
-  ${priorityFields()}
-  ${repeatFields()}
-  <button class="b" type="submit">Add task</button>
-</form>
-<form data-a="bulk" class="card" style="margin-bottom:24px"><label class="f" for="bk">Add several tasks at once</label><p class="mut" style="font-size:.875rem;margin:0 0 8px">One per line. Optional format: <code>Subject: task | minutes | tiny first step</code></p><textarea id="bk" rows="5" placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"></textarea><div class="row" style="margin-top:12px"><button class="b" type="submit">Add tasks</button><button class="b o" type="button" data-a="demo">Load demo tasks</button></div></form>
-<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 style="margin:0;font-size:1.25rem">Your tasks (${S.tasks.length})</h2><span class="row"><button class="b o" data-a="rst">Reset progress</button><button class="b o" data-a="clr">${S._cf?'Tap again to delete all':'Clear all'}</button></span></div>
-${S.tasks.length?`<ul class="tl">${S.tasks.map(row).join('')}</ul>`:'<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">📝</div><h2>No tasks yet</h2><p class="mut" style="margin:0">Paste a few lines above to get started.</p></div>'}
-${subjectColorPanel()}
-${completionLog()}
-<div class="row" style="margin-top:24px"><a class="b o" href="#/onboard">Edit my name, subjects and study time</a><a class="b" href="#/checkin">Back to my day</a></div></div>`},
+
+plan:()=>{
+  const ed = S._ed;
+  const ib = 'class="b o" style="padding:0 14px;min-width:48px"';
+
+  const hasActiveFilters =
+    Boolean(taskFilters.search.trim()) ||
+    taskFilters.subject !== 'all' ||
+    taskFilters.status !== 'all' ||
+    taskFilters.sortDuration !== 'default' ||
+    taskFilters.sortPriority !== 'default';
+
+  const subjects = [...new Set(
+    S.tasks.map(task => String(task.s || 'General').trim()).filter(Boolean)
+  )].sort((a, b) => a.localeCompare(b));
+  const filteredTasks = filterAndSortTasks(S.tasks, taskFilters);
+  const row = (t, i) => ed === t.id
+    ? `<li><form data-a="save" data-v="${esc(t.id)}"
+        data-occurrence="${occurrenceKey(t) || ''}" class="task-editor">
+        <label class="f" for="e1">Task</label>
+        <input id="e1" name="t" type="text" value="${esc(t.t)}" required>
+        <label class="f" for="e2">Subject</label>
+        <input id="e2" name="s" type="text" value="${esc(t.s)}">
+        <label class="f" for="e3">Minutes (5 to 180)</label>
+        <input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m || 25)}">
+        <label class="f" for="e4">Tiny first step (shown on Low days)</label>
+        <input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">
+        ${priorityFields(t)}
+        ${noteField(t)}
+        ${repeatFields(t)}
+        <div class="row" style="margin-top:8px">
+          <button class="b" type="submit">Save</button>
+          <button class="b o" type="button" data-a="cx">Cancel</button>
+        </div>
+      </form></li>`
+    : `<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px">
+        <span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span>
+        <button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}"
+          aria-label="Move ${esc(t.t)} up"
+          ${!hasActiveFilters && i > 0 ? '' : 'disabled'}>↑</button>
+        <button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}"
+          aria-label="Move ${esc(t.t)} down"
+          ${!hasActiveFilters && i < S.tasks.length - 1 ? '' : 'disabled'}>↓</button>
+        <button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}"
+          aria-label="Edit ${esc(t.t)}">Edit</button>
+        <button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}"
+          aria-label="Delete ${esc(t.t)}${t.recurrence ? ' and stop repeats' : ''}">
+          Delete${t.recurrence ? ' and stop repeats' : ''}
+        </button>
+      </li>`;
+  return `<div style="max-width:760px;margin:auto">
+    <h1>My tasks</h1>
+    <p class="mut" style="font-size:1.25rem">
+      Add, edit and reorder your own tasks. Today recommends 2 tasks on Low days
+      and 4 on Okay days. Reordering here keeps your own list separate.
+    </p>
+
+    <form class="card single-task" data-a="single">
+      <h2>Add a task</h2>
+      <div class="row">
+        <label>Task<input id="single-title" name="t" type="text" required></label>
+        <label>Subject (optional)<input name="s" type="text"></label>
+      </div>
+      ${priorityFields()}
+      ${repeatFields()}
+      <button class="b" type="submit">Add task</button>
+    </form>
+    <form data-a="bulk" class="card" style="margin-bottom:24px">
+      <label class="f" for="bk">Add several tasks at once</label>
+      <p class="mut" style="font-size:.875rem;margin:0 0 8px">
+        One per line. Optional format:
+        <code>Subject: task | minutes | tiny first step</code>
+      </p>
+      <textarea id="bk" rows="5"
+        placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"></textarea>
+      <div class="row" style="margin-top:12px">
+        <button class="b" type="submit">Add tasks</button>
+        <button class="b o" type="button" data-a="demo">Load demo tasks</button>
+      </div>
+    </form>
+    <section class="card task-filter-panel" aria-labelledby="task-filter-title">
+      <!-- Heading -->
+      <div class="task-filter-heading">
+        <h2 id="task-filter-title">Find and organise tasks</h2>
+        <p>Search, filter and sort your study tasks</p>
+      </div>
+
+      <!-- Search -->
+      <div class="task-search-wrap">
+        <span aria-hidden="true">⌕</span>
+        <input
+          id="task-search"
+          type="search"
+          placeholder="Search by task title..."
+          value="${esc(taskFilters.search)}"
+          aria-label="Search tasks by title"
+        >
+      </div>
+
+      <!-- Filters and sorting -->
+      <div class="task-filter-grid">
+
+        <!-- Subject -->
+        <div class="task-filter-group">
+          <div class="task-filter-label">
+            <span class="filter-icon" aria-hidden="true">▤</span>
+            <div>
+              <h3>Subject</h3>
+              <p>Choose a subject</p>
+            </div>
+          </div>
+
+          <select id="task-subject-filter" data-task-filter="subject">
+            <option value="all"
+              ${taskFilters.subject === 'all' ? 'selected' : ''}>
+              All subjects
+            </option>
+
+            ${subjects.map(subject =>
+              `<option value="${esc(subject)}"
+                ${taskFilters.subject === subject ? 'selected' : ''}>
+                ${esc(subject)}
+              </option>`
+            ).join('')}
+          </select>
+        </div>
+
+        <!-- Completion -->
+        <div class="task-filter-group">
+          <div class="task-filter-label">
+            <span class="filter-icon" aria-hidden="true">✓</span>
+            <div>
+              <h3>Completion</h3>
+              <p>Filter by completion status</p>
+            </div>
+          </div>
+
+          <div class="task-pill-group">
+            <label class="task-pill">
+              <input
+                type="radio"
+                name="task-status"
+                data-task-filter="status"
+                value="all"
+                ${taskFilters.status === 'all' ? 'checked' : ''}
+              >
+              <span>All</span>
+            </label>
+
+            <label class="task-pill">
+              <input
+                type="radio"
+                name="task-status"
+                data-task-filter="status"
+                value="completed"
+                ${taskFilters.status === 'completed' ? 'checked' : ''}
+              >
+              <span>Complete</span>
+            </label>
+
+            <label class="task-pill">
+              <input
+                type="radio"
+                name="task-status"
+                data-task-filter="status"
+                value="pending"
+                ${taskFilters.status === 'pending' ? 'checked' : ''}
+              >
+              <span>Pending</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Priority -->
+        <div class="task-filter-group">
+          <div class="task-filter-label">
+            <span class="filter-icon" aria-hidden="true">⚑</span>
+            <div>
+              <h3>Priority</h3>
+              <p>Emphasis on task urgency</p>
+            </div>
+          </div>
+
+          <div class="task-pill-group priority-pills">
+
+            <label class="task-pill">
+              <input
+                type="checkbox"
+                data-priority-filter="all"
+                ${taskFilters.priorities.length === 3 ? 'checked' : ''}
+              >
+              <span>All</span>
+            </label>
+
+            <label class="task-pill">
+              <input
+                type="checkbox"
+                data-priority-filter="high"
+                ${taskFilters.priorities.includes('high') ? 'checked' : ''}
+              >
+              <span>High</span>
+            </label>
+
+            <label class="task-pill">
+              <input
+                type="checkbox"
+                data-priority-filter="medium"
+                ${taskFilters.priorities.includes('medium') ? 'checked' : ''}
+              >
+              <span>Medium</span>
+            </label>
+
+            <label class="task-pill">
+              <input
+                type="checkbox"
+                data-priority-filter="low"
+                ${taskFilters.priorities.includes('low') ? 'checked' : ''}
+              >
+              <span>Low</span>
+            </label>
+
+          </div>
+        </div>
+
+        <!-- Duration sorting -->
+        <div class="task-sort-section">
+          <div class="task-filter-label">
+            <span class="filter-icon" aria-hidden="true">↕</span>
+            <div>
+              <h3>Sort by Duration</h3>
+              <p>Arrange tasks by time required</p>
+            </div>
+          </div>
+
+          <select
+            id="task-duration-sort"
+            data-task-filter="sortDuration"
+          >
+            <option value="default"
+              ${taskFilters.sortDuration === 'default' ? 'selected' : ''}>
+              Default order
+            </option>
+
+            <option value="asc"
+              ${taskFilters.sortDuration === 'asc' ? 'selected' : ''}>
+              Shortest first
+            </option>
+
+            <option value="desc"
+              ${taskFilters.sortDuration === 'desc' ? 'selected' : ''}>
+              Longest first
+            </option>
+          </select>
+        </div>
+
+      </div>
+
+      <!-- Results and clear filters -->
+      <div class="task-filter-footer">
+        <span class="mut" aria-live="polite">
+          ☷ Showing ${filteredTasks.length} of ${S.tasks.length} tasks
+        </span>
+
+        <button
+          id="clear-task-filters-btn"
+          type="button"
+          class="b o"
+          data-a="clear-task-filters"
+        >
+          Clear filters
+        </button>
+      </div>
+
+    </section>
+
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 style="margin:0;font-size:1.25rem">
+        Your tasks (${S.tasks.length})
+      </h2>
+      <span class="row">
+        <button class="b o" data-a="rst">Reset progress</button>
+        <button class="b o" data-a="clr">
+          ${S._cf ? 'Tap again to delete all' : 'Clear all'}
+        </button>
+      </span>
+    </div>
+
+    ${
+      !S.tasks.length
+        ? `<div class="card" style="text-align:center">
+            <div aria-hidden="true" style="font-size:3rem">📝</div>
+            <h2>No tasks yet</h2>
+            <p class="mut" style="margin:0">Paste a few lines above to get started.</p>
+          </div>`
+        : filteredTasks.length
+          ? `<ul class="tl">${filteredTasks.map(task =>
+              row(task, S.tasks.indexOf(task))
+            ).join('')}</ul>`
+          : `<div class="card" style="text-align:center">
+              <h2>No matching tasks</h2>
+              <p class="mut">Try changing your search or filters.</p>
+              <button type="button" id="clear-task-filters-btn" class="b o" data-a="clear-task-filters">
+                Clear filters
+              </button>
+            </div>`
+    }
+
+    ${subjectColorPanel()}
+    ${completionLog()}
+
+    <div class="row" style="margin-top:24px">
+      <a class="b o" href="#/onboard">Edit my name, subjects and study time</a>
+      <a class="b" href="#/checkin">Back to my day</a>
+    </div>
+  </div>`;
+},
+
 design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h2>The problem</h2><p>Students abandon planners because long lists feel like accusations on low-energy days. Guilt leads to avoidance, avoidance leads to quitting.</p><h2>Personas</h2><div class="grid"><div class="card"><h3>Meera, 19, first-year engineering</h3><p class="mut" style="margin:0">Juggles six subjects and variable sleep. Needs permission to do less on bad days without feeling behind.</p></div><div class="card"><h3>Sam, 21, dyslexia, final-year</h3><p class="mut" style="margin:0">Dense screens tire him. Needs adjustable type, spacing and a way to hide clutter.</p></div></div><h2 style="margin-top:32px">Why each choice</h2><ul><li><b>Energy check-in first:</b> the plan follows the person, not the reverse.</li><li><b>Max two tiny steps on Low days:</b> lowers the barrier to starting; whitespace and soft surfaces lower visual load.</li><li><b>A plant, not a score:</b> growth feedback rewards progress without punishing missed days.</li><li><b>Accessibility panel on every page:</b> settings persist and include dyslexia mode, text size, high contrast, reduced motion and calm mode.</li><li><b>Never colour alone:</b> chips show ✓, done tasks show “Done ✓”, chart bars carry letters and patterns.</li><li><b>Your tasks, your words:</b> add many tasks at once, edit any detail and reorder; the top of the list is what appears on Low days.</li><li><b>Focus mode:</b> one number, big and readable; a break button removes the guilt of stopping.</li></ul></div>`
 };
 /* ---- Router ---- */
@@ -782,6 +1089,22 @@ function logDay(d){const k=localDateKey(d);S.hist=S.hist.filter(x=>x.k!==k);S.hi
 function demo(){S.recommendationOrder=null;expanded=false;const firstId=freshId();S.completionHistory=[];S.name=S.name||'Alex';S.subs=S.subs.length?S.subs:['Biology','Maths','Physics'];S.tasks=SEED.map((t,i)=>({...t,id:firstId+i}));S.hist=HIST;S.streak=4;S.energy=null;save();location.hash='#/checkin';draw()}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
 if(a==='demo')demo();
+
+else if (a === 'clear-task-filters') {
+  taskFilters = {
+    search: '',
+    subject: 'all',
+    status: 'all',
+    priorities: ['low', 'medium', 'high'],
+    sortDuration: 'default',
+    sortPriority: 'default'
+  };
+
+  draw(true);
+  document.getElementById('clear-task-filters-btn')?.focus();
+  say('Task filters cleared');
+}
+
 else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
 else if(a==='clearDeadline'){
   const field = b.form.elements.deadline;
@@ -973,7 +1296,8 @@ else if(a==='notify-perm'){
   }catch{
     say('Browser notifications not enabled. In-app alerts remain active.');
   }
-}});
+}
+});
 document.addEventListener('change', e => {
   const input = e.target;
   if (input.hasAttribute('data-br')) {
@@ -983,6 +1307,37 @@ document.addEventListener('change', e => {
     paint();
     return;
   }
+
+  // Handle priority checkbox filters
+  if (input.dataset.priorityFilter) {
+    const selected = new Set(taskFilters.priorities);
+    const value = input.dataset.priorityFilter;
+
+    if (value === 'all') {
+      taskFilters.priorities =
+        input.checked ? ['low', 'medium', 'high'] : [];
+    } else {
+      if (input.checked) {
+        selected.add(value);
+      } else {
+        selected.delete(value);
+      }
+
+      taskFilters.priorities = ['low', 'medium', 'high']
+        .filter(priority => selected.has(priority));
+    }
+
+    draw(true);
+    return;
+  }
+
+  // Handle task filter dropdowns
+  if (input.dataset.taskFilter) {
+    taskFilters[input.dataset.taskFilter] = input.value;
+    draw(true);
+    return;
+  }
+
   if (input.hasAttribute('data-subject-color')) {
     if (!validColor(input.value)) return;
     S.subjectColors = { ...S.subjectColors, [input.dataset.subjectColor]: input.value };
@@ -1034,7 +1389,35 @@ document.addEventListener('change', e => {
   say(`${task.t} ${input.checked ? 'marked done' : 'marked not done'}. ${tasks.filter(t => t.done).length} of ${tasks.length} tasks complete.`);
   draw(true);
 });
-document.addEventListener('input',e=>{const t=e.target,k=t.dataset.set;if(!k)return;S.set[k]=t.type==='checkbox'?t.checked:t.type==='range'?+t.value:t.value;if(k==='size')$('#szv').textContent=t.value;save();apply()});
+
+document.addEventListener('input', e => {
+  const t = e.target;
+
+  // Live task-title search
+  if (t.id === 'task-search') {
+    taskFilters.search = t.value;
+    draw(true);
+    return;
+  }
+
+  // Existing accessibility settings
+  const k = t.dataset.set;
+  if (!k) return;
+
+  S.set[k] = t.type === 'checkbox'
+    ? t.checked
+    : t.type === 'range'
+      ? +t.value
+      : t.value;
+
+  if (k === 'size') {
+    $('#szv').textContent = t.value;
+  }
+
+  save();
+  apply();
+});
+
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,a=f.dataset.a;
 if(a==='add'){const n=parse($('#nt').value);if(!n.length)return;S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')}
 else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){say('Type at least one task, one per line');$('#bk').focus();return}S.tasks.push(...n);save();draw(true);say(n.length+' tasks added')}
