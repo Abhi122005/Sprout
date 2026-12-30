@@ -22,6 +22,10 @@ import {
   MIN_AVAILABLE_HOURS, MAX_AVAILABLE_HOURS, MAX_GOALS_LENGTH,
   validateRequirements, generateStudyPlan, planItemsToTasks,
 } from "./ai-planner.js";
+import {
+  analyzeWorkload, normalizeWorkloadState, recordDailyWorkload,
+  dismissWorkloadSuggestion, restoreWorkloadSuggestions,
+} from "./workload-monitor.js";
 const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const KEY='sprout.v1',DEF={
   set:{dys:0,size:16,hc:0,rm:0,calm:0,theme:'auto'},
@@ -38,11 +42,13 @@ const KEY='sprout.v1',DEF={
   demoMode:false,
   occurrenceHistory:[],
   focusHistory:[],
+  workload:{dismissed:{},snapshots:[]},
   streak:0,
   subjectColors:{}
 };
 let S=loadState(localStorage,DEF,KEY);
 S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
+S.workload = normalizeWorkloadState(S.workload);
 S.demoMode = S.demoMode === true;
 const palette = ['#3976b8','#8b5ca8','#38845b','#b36b25','#b34f70','#237f86','#886b36','#635bc0','#a54b3c','#526b80'];
 const subjectKey = subject => String(subject || 'General').trim().toLowerCase() || 'general';
@@ -129,6 +135,7 @@ function subjectColorPanel() {
 
 function save(){
   if (S.recommendationOrder && day) S.recommendationOrder = todayPlan().order;
+  if (day && !S.demoMode) S.workload = recordDailyWorkload(S.workload, S.tasks, day);
   persist();
 }
 function persist() {
@@ -185,6 +192,12 @@ function reconcileDay(now = new Date()) {
   if (S.recommendationOrder || tasks.some((task, i) => task !== S.tasks[i])) {
     S.tasks = tasks;
     save();
+  } else if (!S.demoMode) {
+    const nextWorkload = recordDailyWorkload(S.workload, S.tasks, day);
+    if (JSON.stringify(nextWorkload) !== JSON.stringify(S.workload)) {
+      S.workload = nextWorkload;
+      persist();
+    }
   }
   return true;
 }
@@ -287,6 +300,74 @@ function achievementIllustration(id) {
     </svg>`,
   };
   return illustrations[id] || '';
+}
+
+const WORKLOAD_SEVERITY = {
+  info: 'Note',
+  gentle: 'Gentle check',
+  attention: 'Heads up',
+};
+const CONSISTENCY_LABEL = {
+  'insufficient-history': 'Gathering history',
+  steady: 'Steady pace',
+  dropped: 'Lighter recent pace',
+  improving: 'Building momentum',
+};
+function workloadSection({ compact = false } = {}) {
+  const report = analyzeWorkload({
+    tasks: S.tasks,
+    completionHistory: S.completionHistory,
+    occurrenceHistory: S.occurrenceHistory,
+    hist: S.hist,
+    focusHistory: S.focusHistory,
+    weekly: S.weekly,
+    energy: S.energy,
+    workload: S.workload,
+    today: day,
+    demoMode: S.demoMode,
+  });
+  if (compact && !report.suggestions.length) return '';
+
+  const { summary, historical, consistency } = report;
+  const metrics = compact ? '' : `<dl class="wl-metrics">
+    <div><dt>Due today</dt><dd>${summary.completedCount} / ${summary.plannedCount} done</dd></div>
+    <div><dt>Pending time</dt><dd>${summary.pendingMinutes} min</dd></div>
+    <div><dt>Pace trend</dt><dd>${CONSISTENCY_LABEL[consistency.status] || 'Gathering history'}</dd></div>
+    <div><dt>Daily average</dt><dd>${historical.avgCompletedPerDay !== null ? `${historical.avgCompletedPerDay.toFixed(1)} tasks` : 'Not enough history yet'}</dd></div>
+  </dl>`;
+
+  const items = report.suggestions.map(item => {
+    const taskList = item.items.length
+      ? `<ul class="wl-task-list">${item.items.map(t => `<li><b>${esc(t.title)}</b> <span class="mut">· ${esc(t.subject)} · ${t.minutes} min</span></li>`).join('')}</ul>`
+      : '';
+    return `<li class="wl-item wl-${item.severity}">
+      <div class="wl-item-head">
+        <span class="wl-badge">${WORKLOAD_SEVERITY[item.severity] || 'Note'}</span>
+        <button type="button" class="lnk wl-dismiss" data-a="wl-dismiss" data-v="${esc(item.id)}" aria-label="Dismiss suggestion: ${esc(item.title)}">Dismiss</button>
+      </div>
+      <h3>${esc(item.title)}</h3>
+      <p>${esc(item.message)}</p>
+      <p class="mut wl-tip">${esc(item.suggestion)}</p>
+      ${taskList}
+      ${item.action ? `<a class="lnk wl-action" href="${item.action.href}">${esc(item.action.label)} →</a>` : ''}
+    </li>`;
+  }).join('');
+
+  const body = report.suggestions.length
+    ? `<ul class="wl-list">${items}</ul>`
+    : `<p class="mut" style="margin:0">${report.dismissedCount > 0 ? 'All current workload suggestions are dismissed.' : 'Your current workload looks balanced. Small, steady steps add up.'}</p>`;
+
+  const restoreBtn = !compact && report.dismissedKeys.length
+    ? `<div class="row wl-footer"><button type="button" class="b o" data-a="wl-restore">Show dismissed suggestions (${report.dismissedKeys.length})</button></div>`
+    : '';
+
+  return `<section class="card${compact ? ' ne wl-compact' : ' wl-card'}" aria-labelledby="${compact ? 'wl-today-title' : 'workload-title'}"${compact ? '' : ' style="margin-top:24px"'}>
+    <h2 id="${compact ? 'wl-today-title' : 'workload-title'}" tabindex="-1" style="font-size:1.25rem">Workload &amp; pacing</h2>
+    <p class="mut wl-note">Based on your recorded tasks and history — a planning aid, not a medical or psychological assessment.</p>
+    ${metrics}
+    ${body}
+    ${restoreBtn}
+  </section>`;
 }
 
 function achievementSection() {
@@ -923,7 +1004,11 @@ return `<div class="${e==='low'?'low':''}"><div class="row" style="justify-conte
 <div class="grid g2" style="margin-top:16px"><div><div class="row" style="margin-bottom:12px;justify-content:space-between"><h2 style="margin:0;font-size:1.25rem">${e==='low'?'Your tiny steps':'Today’s tasks'}</h2><span aria-hidden="true" class="mut">${dn} of ${a.length} done</span></div><div class="prog" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="${a.length}" aria-valuenow="${dn}" style="margin-bottom:20px"><i style="width:${a.length?dn/a.length*100:0}%"></i></div>${list}
 ${a.length&&dn===a.length?'<div class="card" style="margin-top:20px"><h3>Today’s goal complete 🌸</h3><p class="mut" style="margin:0">Your plant is in full bloom. Rest well.</p></div>':''}
 <p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…" aria-describedby="nt-error"><button class="b o" type="submit">Add</button></form><p id="nt-error" class="field-err" role="alert"></p>`:''}</div>
+ feat/32-workload-monitoring
+<aside class="grid" style="align-content:start">${workloadSection({ compact: true })}<section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${suggestions.map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
+
 <aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${suggestions.map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
+
 
 ${a.length?`<div class="card"><h3>${e==='low'&&!S.pomodoro?.customized?'One 10-minute step':'Focus block'}</h3><p class="mut">${e==='low'&&!S.pomodoro?.customized?'Just ten minutes. You can stop whenever.':'A customizable Pomodoro timer with breaks and session history.'}</p><a class="b" href="#/focus">Start ${activeFocusMinutes()}-min focus</a></div>`:''}
 ${e==='great'?`<div class="card ne"><h3>Stretch goal ✨</h3><p class="mut" style="margin:0">Explain one concept out loud in 5 minutes, no notes.</p></div><div class="card ne"><h3>🔥 ${S.streak||1}-day streak</h3><p class="mut" style="margin:0">Low days count too. Showing up is the point.</p></div>`:''}</aside></div></div>`},
@@ -962,9 +1047,9 @@ const focusCard = (() => {
     <ol class="fh-list">${list.slice().reverse().slice(0, 10).map(entry => `<li><b>${entry.durationMinutes}-min focus</b> · <span class="mut">${esc(displaySessionTime(entry.completedAt))}</span></li>`).join('')}</ol>
   </div>`;
 })();
-if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${achievementSection()}${focusCard}`;
+if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${workloadSection()}${achievementSection()}${focusCard}`;
 const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
-return `<h1>Insights</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${achievementSection()}${focusCard}`},
+return `<h1>Insights</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${workloadSection()}${achievementSection()}${focusCard}`},
 
 plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
 const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required aria-describedby="edit-error"><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
@@ -1365,6 +1450,20 @@ else if(a==='tmode'){
   const label=v==='focus'?'Focus timer started':v==='longBreak'?'Long break started':'Short break started';
   say(label);
   paint();
+}
+else if(a==='wl-dismiss'){
+  S.workload = dismissWorkloadSuggestion(S.workload, v, day);
+  persist();
+  draw(true);
+  focusFirst('#workload-title', '#wl-today-title', '#study-recommendations', '#main');
+  say('Workload suggestion dismissed');
+}
+else if(a==='wl-restore'){
+  S.workload = restoreWorkloadSuggestions(S.workload);
+  persist();
+  draw(true);
+  focusFirst('#workload-title', '#main');
+  say('Dismissed workload suggestions restored');
 }
 else if(a==='br-dismiss'){
   S.breakReminder=dismissReminder(S.breakReminder);
