@@ -7,7 +7,7 @@ import {
   achievementProgress, newlyEarnedBadges, normalizeEarnedBadges,
   currentWeekStart, weeklyPlanProgress,
 } from './achievements.js';
-import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask } from "./planner.js";
+import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask, taskKey, findDuplicateTasks } from "./planner.js";
 import { loadState, saveState } from "./storage.js";
 import {
   DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
@@ -790,6 +790,25 @@ async function runAiGeneration() {
   $('#ai-save-btn')?.focus();
 }
 
+function confirmDuplicateTasks(candidates, action, proceed, ignoreId = null) {
+  const duplicates = findDuplicateTasks(S.tasks, candidates, ignoreId);
+  if (!duplicates.length) return proceed();
+  const dialog = $('#dup-dialog');
+  const unique = [...new Map(duplicates.map(task => [taskKey(task), task])).values()];
+  $('#dup-title').textContent = unique.length === 1 ? 'Possible duplicate task' : 'Possible duplicate tasks';
+  $('#dup-desc').innerHTML = `<p>${unique.length === 1
+    ? 'A task with the same title and subject already exists:'
+    : 'These tasks match existing tasks by title and subject:'}</p>
+    <ul>${unique.map(task => `<li><b>${esc(task.t)}</b> <span class="mut">${esc(task.s || 'General')}</span></li>`).join('')}</ul>
+    <p class="mut">You can still ${action.toLowerCase()} ${unique.length === 1 ? 'it' : 'them'} if this is intentional.</p>`;
+  $('#dup-confirm').textContent = action + ' anyway';
+  dialog.returnValue = '';
+  dialog.addEventListener('close', () => {
+    if (dialog.returnValue === 'confirm') proceed();
+  }, { once: true });
+  dialog.showModal();
+}
+
 function saveTask(form) {
   const data = new FormData(form);
   const editing = form.dataset.a === 'save';
@@ -848,31 +867,41 @@ function saveTask(form) {
         ? 'Choose a valid deadline on or after ' + displayDate(task.scheduledFor) + ' or clear it.'
         : 'Choose a valid deadline or clear it.');
   }
-  if (editing) {
-    const oldKey = subjectKey(previous.s);
-    const newKey = subjectKey(task.s);
+  const commit = () => {
+    if (editing) {
+      const oldKey = subjectKey(previous.s);
+      const newKey = subjectKey(task.s);
 
-    const oldStillUsed = S.subs.some(s => subjectKey(s) === oldKey)
-        || S.tasks.some(t => t !== previous && subjectKey(t.s) === oldKey);
+      const oldStillUsed = S.subs.some(s => subjectKey(s) === oldKey)
+          || S.tasks.some(t => t !== previous && subjectKey(t.s) === oldKey);
 
-    const newAlreadyUsed = S.subs.some(s => subjectKey(s) === newKey)
-        || S.tasks.some(t => t !== previous && subjectKey(t.s) === newKey);
+      const newAlreadyUsed = S.subs.some(s => subjectKey(s) === newKey)
+          || S.tasks.some(t => t !== previous && subjectKey(t.s) === newKey);
 
-    if (oldKey !== newKey && !oldStillUsed && !newAlreadyUsed
-        && !validColor(S.subjectColors[newKey])) {
-        S.subjectColors = {
-            ...S.subjectColors,
-            [newKey]: subjectColor(previous.s)
-        };
+      if (oldKey !== newKey && !oldStillUsed && !newAlreadyUsed
+          && !validColor(S.subjectColors[newKey])) {
+          S.subjectColors = {
+              ...S.subjectColors,
+              [newKey]: subjectColor(previous.s)
+          };
+      }
+      S.tasks[S.tasks.indexOf(previous)] = task;
+    } else {
+      S.tasks.push(task);
     }
-}
-if (editing) S.tasks[S.tasks.indexOf(previous)] = task;
-  else S.tasks.push(task);
-  S._ed = null;
-  save();
-  draw(true);
-  say(editing ? 'Task updated' : 'Task added');
-  $(editing ? '#ed' + task.id : '#single-title')?.focus();
+    S._ed = null;
+    save();
+    draw(true);
+    say(editing ? 'Task updated' : 'Task added');
+    $(editing ? '#ed' + task.id : '#single-title')?.focus();
+  };
+
+  if (editing) {
+    if (taskKey(previous) === taskKey(task)) return commit();
+    confirmDuplicateTasks([task], 'Save', commit, task.id);
+  } else {
+    confirmDuplicateTasks([task], 'Add', commit);
+  }
 }
 
 const TIMES=['Morning','Afternoon','Evening'];
@@ -1002,7 +1031,6 @@ if (v === 'week') mountWeek($('#week'), S, day, {
 namePage(v);
 // The focus page covers the header, so keep hidden links out of the Tab order.
 $('#hd').toggleAttribute('inert', v === 'focus');
-if (v === 'week') mountWeek($('#week'), S, day, { esc, displayDate, save: persist, say, subjectKey });
 
 if (draft && $('#nt')) $('#nt').value = draft;
 if(v==='today')S._ls=stage();
@@ -1156,6 +1184,8 @@ else if (a === 'undo-dismiss') {
 
 
 else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+else if(a==='dup-confirm')$('#dup-dialog').close('confirm')
+else if(a==='dup-cancel')$('#dup-dialog').close('cancel')
 else if(a==='clearDeadline'){
   const field = b.form.elements.deadline;
   field.value = '';
@@ -1269,14 +1299,16 @@ else if(a==='ai-save'){
     refreshAiPlanner();
     return;
   }
-  S.tasks.push(...created);
-  aiState.draft=null;
-  aiState.error='';
-  aiState.open=false;
-  save();
-  draw(true);
-  say(`${created.length} ${created.length===1?'task':'tasks'} added from study plan`);
-  $('#single-title')?.focus();
+  confirmDuplicateTasks(created, 'Add', () => {
+    S.tasks.push(...created);
+    aiState.draft=null;
+    aiState.error='';
+    aiState.open=false;
+    save();
+    draw(true);
+    say(`${created.length} ${created.length===1?'task':'tasks'} added from study plan`);
+    $('#single-title')?.focus();
+  });
 }
 else if(a==='pause'){
   if(T.left===0){
@@ -1539,8 +1571,8 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('toggle',e=>{if(e.target.id==='ai-planner')aiState.open=e.target.open},true);
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,a=f.dataset.a;
-if(a==='add'){const n=parse($('#nt').value);if(!n.length){fieldError($('#nt'),'Enter a task name.');return}S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')}
-else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){fieldError($('#bk'),'Type at least one task, one per line.');return}S.tasks.push(...n);save();draw(true);$('#bk').focus();say(n.length+' tasks added')}
+if(a==='add'){const n=parse($('#nt').value);if(!n.length){fieldError($('#nt'),'Enter a task name.');return}confirmDuplicateTasks(n,'Add',()=>{S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')})}
+else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){fieldError($('#bk'),'Type at least one task, one per line.');return}confirmDuplicateTasks(n,'Add',()=>{S.tasks.push(...n);save();draw(true);$('#bk').focus();say(n.length+' tasks added')})}
 else if(a==='save'||a==='single') saveTask(f);
 else if(a==='pomo-save'){
   const errEl=f.querySelector('#pomo-error');
