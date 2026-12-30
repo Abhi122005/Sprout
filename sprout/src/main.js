@@ -1,5 +1,6 @@
 import "./style.css";
 import { mountWeek } from './weekly-view.js';
+import { mountCalendar } from './calendar-view.js';
 import { recommendations, moveRecommendation, taskPriority, deadlineInfo } from './prioritization.js';
 import { taskDeadline, scheduleTask, removeSchedule, localDateKey, rollover, isDue, occurrenceKey, completeOccurrence, undoCompletion } from './recurrence.js';
 import { recordCompletion, studyRecommendations } from "./recommendations.js";
@@ -272,7 +273,7 @@ function watchMidnight() {
   if (T.on && T.run) tick();
   // Keep an active focus session or an in-progress edit intact.
   if (!changed) return;
-  if (['#/today', '#/week'].includes(location.hash.split('?')[0])) draw(true);
+  if (['#/today', '#/week', '#/calendar'].includes(location.hash.split('?')[0])) draw(true);
   // Refresh only read-only rows. Rebuilding My tasks would discard open forms.
   for (const row of document.querySelectorAll('[data-summary]')) {
     row.innerHTML = planSummary(S.tasks[row.dataset.summary]);
@@ -1051,6 +1052,7 @@ function saveTask(form) {
 const TIMES=['Morning','Afternoon','Evening'];
 const V={
 week: () => '<div id="week"></div>',
+calendar: () => '<div id="calendar"></div>',
 '':()=>`<div class="grid hero"><div><p class="mut" style="font-weight:500">An adaptive study planner</p><h1>Study at the pace your energy allows.</h1><p style="font-size:1.25rem" class="mut">Sprout reshapes your day around how you feel. No guilt-trip task lists, just the right amount for today.</p><div class="row"><button class="b" data-a="demo">Try the demo</button><a class="b o" data-a="fresh" href="#/onboard">Start fresh</a></div></div><div class="pl" aria-hidden="true"><svg class="sway" viewBox="0 0 200 240" style="max-width:320px">${plant(4).replace(/^<svg[^>]*>/,'').replace('</svg>','')}</svg></div></div>
 <section style="margin-top:64px" aria-labelledby="h-how"><h2 id="h-how">How it works</h2><div class="grid g3">${[['Check in','Tell Sprout your energy: Low, Okay or Great. It takes five seconds.'],['Get your plan','Low days show two tiny steps. Great days unlock the full list and a stretch goal.'],['Watch it grow','Every finished task grows your plant through five stages. Gentle feedback, no streak shame.']].map((x,i)=>`<div class="card"><div class="num" aria-hidden="true">${i+1}</div><h3>${x[0]}</h3><p class="mut">${x[1]}</p></div>`).join('')}</div></section>
 <section style="margin-top:64px" aria-labelledby="h-a11y"><h2 id="h-a11y">Accessibility is the core, not an add-on</h2><div class="grid g3">${[['Dyslexia-friendly mode','Roomier spacing and an easy-to-read typeface.'],['Your text size','Scale text up or down and it stays that way.'],['High contrast + calm mode','Stronger contrast, and a mode that hides everything non-essential.'],['Reduced motion','Respects your system setting and has its own switch.'],['Keyboard and screen reader ready','Skip link, focus rings, live timer announcements.'],['Never colour alone','Every state also has a label, icon or pattern.']].map(x=>`<div class="card" style="padding:20px"><h3>${x[0]}</h3><p class="mut" style="margin:0">${x[1]}</p></div>`).join('')}</div></section>
@@ -1067,10 +1069,7 @@ return `<div class="${e==='low'?'low':''}"><div class="row" style="justify-conte
 <div class="grid g2" style="margin-top:16px"><div><div class="row" style="margin-bottom:12px;justify-content:space-between"><h2 style="margin:0;font-size:1.25rem">${e==='low'?'Your tiny steps':'Today’s tasks'}</h2><span aria-hidden="true" class="mut">${dn} of ${a.length} done</span></div><div class="prog" role="progressbar" aria-label="Tasks done" aria-valuemin="0" aria-valuemax="${a.length}" aria-valuenow="${dn}" style="margin-bottom:20px"><i style="width:${a.length?dn/a.length*100:0}%"></i></div>${list}
 ${a.length&&dn===a.length?'<div class="card" style="margin-top:20px"><h3>Today’s goal complete 🌸</h3><p class="mut" style="margin:0">Your plant is in full bloom. Rest well.</p></div>':''}
 <p style="margin-top:16px"><a href="#/plan">Manage, edit or reorder my tasks</a></p>${e!=='low'?`<form data-a="add" class="row" style="margin-top:20px;flex-wrap:nowrap"><label class="sr" for="nt">Add a task</label><input id="nt" type="text" placeholder="Add a task…" aria-describedby="nt-error"><button class="b o" type="submit">Add</button></form><p id="nt-error" class="field-err" role="alert"></p>`:''}</div>
- feat/32-workload-monitoring
 <aside class="grid" style="align-content:start">${workloadSection({ compact: true })}<section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${suggestions.map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
-
-<aside class="grid" style="align-content:start"><section class="card ne" aria-labelledby="study-recommendations"><h2 id="study-recommendations" style="font-size:1.25rem">Your study recommendations</h2><ul>${suggestions.map(message=>`<li>${esc(message)}</li>`).join('')}</ul><p class="mut" style="font-size:.875rem">Based on your recorded activity, not measured focus time.</p></section><div class="card pl"><h2 style="font-size:1.25rem">Your plant</h2><div id="pl">${plant(st,rm()?'':(S._ls!==st?'pop':''))}</div><p style="margin:0"><b>${SN[st]}</b> <span class="mut">· stage ${st+1} of 5</span></p></div>
 
 
 ${a.length?`<div class="card"><h3>${e==='low'&&!S.pomodoro?.customized?'One 10-minute step':'Focus block'}</h3><p class="mut">${e==='low'&&!S.pomodoro?.customized?'Just ten minutes. You can stop whenever.':'A customizable Pomodoro timer with breaks and session history.'}</p><a class="b" href="#/focus">Start ${activeFocusMinutes()}-min focus</a></div>`:''}
@@ -1148,7 +1147,7 @@ design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h
 };
 /* ---- Router ---- */
 let T={on:false},lastStage=0;
-const NAVL=[['today','Today'],['plan','My tasks'],['week','Weekly plan'],['checkin','Check-in'],['insights','Insights'],['design','Design notes']];
+const NAVL=[['today','Today'],['plan','My tasks'],['week','Weekly plan'],['calendar','Calendar'],['checkin','Check-in'],['insights','Insights'],['design','Design notes']];
 // Name each page in the title and on <main>, which receives focus after navigation.
 function namePage(v) {
   const name = v === 'onboard' ? `Set up, step ${(S._ob || 0) + 1} of 3`
@@ -1183,6 +1182,22 @@ if (v === 'week') mountWeek($('#week'), S, day, {
       persist();
       announceBadges(badgeNames);
     }
+  },
+});
+if (v === 'calendar') mountCalendar($('#calendar'), S, day, {
+  esc, displayDate, subjectDot, say,
+  onToggle: (task, checked, occKey) => {
+    const now = new Date();
+    reconcileDay(now);
+    if (!changeCompletion(task, checked, occKey, now)) {
+      draw(true);
+      return;
+    }
+    const badgeNames = checked ? awardBadges() : [];
+    logDay(now);
+    save();
+    say(`${task.t} ${checked ? 'marked done' : 'marked not done'}.${badgeNames.length ? ` Badge earned: ${badgeNames.join(', ')}.` : ''}`);
+    draw(true);
   },
 });
 
