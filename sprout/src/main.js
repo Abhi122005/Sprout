@@ -154,6 +154,32 @@ function focusFirst(...selectors) {
     if (el && !el.disabled) return el.focus();
   }
 }
+const dialogOpeners = new WeakMap();
+const dialogFocusable = 'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+function focusableInDialog(dialog) {
+  return [...dialog.querySelectorAll(dialogFocusable)]
+    .filter(el => !el.hidden && !el.closest('[hidden]'));
+}
+function openDialog(dialog, onConfirm) {
+  const opener = document.activeElement;
+  dialogOpeners.set(dialog, opener);
+  dialog.returnValue = '';
+  dialog.addEventListener('close', () => {
+    const target = dialogOpeners.get(dialog);
+    dialogOpeners.delete(dialog);
+    if (dialog.returnValue === 'confirm' && onConfirm) {
+      onConfirm();
+      if (document.activeElement === document.body) $('#main').focus({ preventScroll: true });
+      return;
+    }
+    if (target?.isConnected) target.focus();
+    else if (document.activeElement === document.body) $('#main').focus({ preventScroll: true });
+  }, { once: true });
+  if (!dialog.open) dialog.showModal();
+  if (!dialog.contains(document.activeElement)) {
+    (dialog.querySelector('[autofocus]') || focusableInDialog(dialog)[0])?.focus();
+  }
+}
 // Show (or clear, with no message) an error tied to its field by aria-describedby.
 function fieldError(field, message = '') {
   $('#' + field.id + '-error').textContent = message;
@@ -883,11 +909,7 @@ function confirmDuplicateTasks(candidates, action, proceed, ignoreId = null) {
     <ul>${unique.map(task => `<li><b>${esc(task.t)}</b> <span class="mut">${esc(task.s || 'General')}</span></li>`).join('')}</ul>
     <p class="mut">You can still ${action.toLowerCase()} ${unique.length === 1 ? 'it' : 'them'} if this is intentional.</p>`;
   $('#dup-confirm').textContent = action + ' anyway';
-  dialog.returnValue = '';
-  dialog.addEventListener('close', () => {
-    if (dialog.returnValue === 'confirm') proceed();
-  }, { once: true });
-  dialog.showModal();
+  openDialog(dialog, proceed);
 }
 
 function saveTask(form) {
@@ -1034,7 +1056,7 @@ focus:()=>`<div class="fs"><div class="fs-inner">
   <details class="card fs-panel" id="timer-settings">${focusSettingsInner()}</details>
   <details class="card fs-panel" id="focus-history">${focusHistoryInner()}</details>
 </div>
-<p class="row" style="justify-content:center;margin-top:16px"><button class="lnk" data-a="ap">Accessibility</button></p>
+<p class="row" style="justify-content:center;margin-top:16px"><button type="button" class="lnk" data-a="ap" aria-haspopup="dialog"><span aria-hidden="true">♿</span> Accessibility</button></p>
 </div></div>`,
 insights:()=>{const H=S.hist;
 const focusCard = (() => {
@@ -1099,7 +1121,7 @@ if(v==='focus'){
 }else{
   T={on:false};
 }
-$('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button class="lnk" data-a="ap" aria-haspopup="dialog">♿ Accessibility</button>`;
+$('#nav').innerHTML=(v===''||v==='onboard')?`<a href="#/design">Design notes</a><button type="button" class="lnk" data-a="ap" aria-haspopup="dialog"><span aria-hidden="true">♿</span> Accessibility</button>`:NAVL.map(x=>`<a href="#/${x[0]}" ${x[0]===v?'aria-current="page"':''} class="${x[0]==='insights'||x[0]==='design'?'ne':''}">${x[1]}</a>`).join('')+`<button type="button" class="lnk" data-a="ap" aria-haspopup="dialog"><span aria-hidden="true">♿</span> Accessibility</button>`;
 const draft = keep && v === 'today' && $('#nt')?.value;
 $('#main').innerHTML=V[v]();
 if (v === 'week') mountWeek($('#week'), S, day, {
@@ -1227,7 +1249,7 @@ function showUndoToast(task, occurrence) {
   toast.setAttribute('role', 'status');
   toast.innerHTML = `<span>Completed <b>${esc(task.t)}</b></span>
     <div class="row" style="gap:8px">
-      <button type="button" class="b o" data-a="undo-tog">Undo</button>
+      <button type="button" class="b o" data-a="undo-tog" aria-label="Undo completing ${esc(task.t)}">Undo</button>
       <button type="button" class="lnk" data-a="undo-dismiss" aria-label="Dismiss notification">✕</button>
     </div>`;
   document.body.appendChild(toast);
@@ -1268,7 +1290,7 @@ else if (a === 'undo-dismiss') {
 }
 
 
-else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+else if(a==='ap'){panel();openDialog($('#ap'))}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
 else if(a==='dup-confirm')$('#dup-dialog').close('confirm')
 else if(a==='dup-cancel')$('#dup-dialog').close('cancel')
 else if(a==='clearDeadline'){
@@ -1707,8 +1729,27 @@ else if(a==='pomo-save'){
 else if(a==='ai-generate') runAiGeneration();
 });
 document.addEventListener('keydown',e=>{
+  const dialog = [...document.querySelectorAll('dialog[open]')].pop();
+  if (dialog) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      dialog.close('cancel');
+      return;
+    }
+    if (e.key === 'Tab') {
+      const items = focusableInDialog(dialog);
+      if (!items.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (e.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+        e.preventDefault(); first.focus();
+      }
+    }
+    return;
+  }
   // Escape leaves the timer, but not while someone is using its settings or history.
-  if(e.key==='Escape'&&T.on&&!$('#ap').open&&!e.target.closest?.('.fs-panels'))location.hash='#/today';
+  if(e.key==='Escape'&&T.on&&!e.target.closest?.('.fs-panels'))location.hash='#/today';
   const step={ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];
   if(!step||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||!e.target.matches?.('[role="radio"]'))return;
   e.preventDefault();
