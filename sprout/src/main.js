@@ -1,14 +1,30 @@
 import "./style.css";
 import { mountWeek } from './weekly-view.js';
+ feature/task-search-filter-sort
+import {
+  achievementProgress,
+  newlyEarnedBadges,
+  normalizeEarnedBadges,
+  currentWeekStart,
+  weeklyPlanProgress,
+} from './achievements.js';
+
 import { mountCalendar } from './calendar-view.js';
+
 import { recommendations, moveRecommendation, taskPriority, deadlineInfo } from './prioritization.js';
 import { taskDeadline, scheduleTask, removeSchedule, localDateKey, rollover, isDue, occurrenceKey, completeOccurrence, undoCompletion } from './recurrence.js';
 import { recordCompletion, studyRecommendations } from "./recommendations.js";
 import {
-  achievementProgress, newlyEarnedBadges, normalizeEarnedBadges,
-  currentWeekStart, weeklyPlanProgress,
-} from './achievements.js';
-import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask, taskKey, findDuplicateTasks } from "./planner.js";
+  visibleTasks,
+  plantStage,
+  parseTasks,
+  moveTask,
+  toggleTask,
+  deleteTask,
+  filterAndSortTasks,
+  taskKey,
+  findDuplicateTasks
+} from "./planner.js";
 import { loadState, saveState } from "./storage.js";
  feat/30-cloud-sync
 import { initCloudSync } from "./account.js";
@@ -53,6 +69,19 @@ const KEY='sprout.v1',DEF={
   subjectColors:{}
 };
 let S=loadState(localStorage,DEF,KEY);
+ feature/task-search-filter-sort
+S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
+S.workload = normalizeWorkloadState(S.workload);
+S.demoMode = S.demoMode === true;
+let taskFilters = {
+  search: '',
+  subject: 'all',
+  status: 'all',
+  priorities: ['low', 'medium', 'high'],
+  sortDuration: 'default',
+  sortPriority: 'default'
+};
+
 const tidyState = () => {
   S.earnedBadges = normalizeEarnedBadges(S.earnedBadges);
   S.workload = normalizeWorkloadState(S.workload);
@@ -85,6 +114,7 @@ const cloud = initCloudSync({
     redraw();
   },
 });
+
 const palette = ['#3976b8','#8b5ca8','#38845b','#b36b25','#b34f70','#237f86','#886b36','#635bc0','#a54b3c','#526b80'];
 const subjectKey = subject => String(subject || 'General').trim().toLowerCase() || 'general';
 const validColor = color => typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
@@ -699,7 +729,7 @@ function focusHistoryInner() {
       <option value="interrupted" ${fhFilter.status === 'interrupted' ? 'selected' : ''}>Interrupted</option>
       <option value="cancelled" ${fhFilter.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
     </select></label>
-    ${hasFilter ? '<button type="button" class="lnk" data-a="fh-reset-filters">Clear filters</button>' : ''}
+    ${hasFilter ? '<button type="button" id="clear-task-filters-btn" class="lnk" data-a="fh-reset-filters">Clear filters</button>' : ''}
   </div>`;
   const items = filtered.slice().reverse().slice(0, 20).map(formatSessionEntry).join('');
   const listMarkup = filtered.length
@@ -809,6 +839,35 @@ function ensureAiSubjects() {
 function aiDraftTotal(draft = aiState.draft) {
   if (!draft || !Array.isArray(draft.items)) return 0;
   return draft.items.reduce((sum, item) => sum + (item.included !== false ? (parseInt(item.m, 10) || 0) : 0), 0);
+}
+
+function updateAiDraftItem(input) {
+  const item = aiState.draft?.items?.[Number(input.dataset.i)];
+  if (!item) return;
+
+  const field = input.dataset.aiEdit;
+
+  if (field === 'included') {
+    item.included = input.checked;
+  } else if (field === 'm') {
+    item.m = Math.min(180, Math.max(5, parseInt(input.value, 10) || 25));
+  } else {
+    item[field] = input.value;
+  }
+
+  const budget = $('#ai-budget');
+
+  if (budget && aiState.draft) {
+    const total = aiDraftTotal(aiState.draft);
+    const over = total > aiState.draft.availableMinutes;
+    const count = aiState.draft.items.filter(x => x.included !== false).length;
+
+    budget.className = over ? 'ai-warn' : 'mut';
+    budget.textContent = `Selected: ${total} min of ${aiState.draft.availableMinutes} min available (${count} ${count === 1 ? 'task' : 'tasks'})${over ? ' · Over your time limit — adjust minutes or uncheck an item.' : ''}`;
+
+    const saveBtn = $('#ai-save-btn');
+    if (saveBtn) saveBtn.disabled = count === 0;
+  }
 }
 
 function aiDraftMarkup() {
@@ -961,9 +1020,18 @@ function saveTask(form) {
   const previous = editing && S.tasks.find(t => t.id == form.dataset.v);
   const title = data.get('t').trim();
   const error = (field, message) => {
-    form.querySelector('[role="alert"]').textContent = message;
-    field.setAttribute('aria-invalid', 'true');
-    field.focus();
+    let errorBox = form.querySelector('[role="alert"]');
+
+    if (!errorBox) {
+      errorBox = document.createElement('p');
+      errorBox.setAttribute('role', 'alert');
+      errorBox.className = 'field-err';
+      form.appendChild(errorBox);
+    }
+
+    errorBox.textContent = message;
+    field?.setAttribute('aria-invalid', 'true');
+    field?.focus();
   };
   if (!title) return error(form.elements.t, 'Enter a task name.');
   if (editing && !previous) return;
@@ -1111,25 +1179,163 @@ const focusCard = (() => {
 })();
 if(!H.length)return `<div class="card" style="max-width:560px;margin:auto;text-align:center"><div aria-hidden="true" style="font-size:3rem">📈</div><h1 style="font-size:1.75rem">No history yet</h1><p class="mut">Complete a few days with Sprout and patterns appear here.</p><button class="b" data-a="demo">Load demo week</button></div>${workloadSection()}${achievementSection()}${focusCard}`;
 const mx=Math.max(...H.map(x=>x.n),1),best=H.reduce((a,b)=>b.n>a.n?b:a),low=H.filter(x=>x.e==='Low'),avg=low.length?Math.round(low.reduce((s,x)=>s+x.n,0)/low.length):0,tm=(S.time||'Morning').toLowerCase();
-return `<h1>Insights</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${workloadSection()}${achievementSection()}${focusCard}`},
-
+return `<h1>Your week</h1><div class="card"><p style="font-size:1.25rem"><b>You focus best on ${FULL[best.d]} ${tm}s.</b> <span class="mut">${low.length?`Even on Low days you finished about ${avg} tasks. Small steps add up.`:''}</span></p><svg class="chart" viewBox="0 0 420 220" role="img" aria-label="Tasks completed per day: ${H.map(x=>`${x.d} ${x.n} tasks on a ${x.e} day`).join(', ')}" style="width:100%;max-width:640px">${H.map((x,i)=>{const h=x.n/mx*140,X=14+i*58;const fill=x.e==='Great'?'var(--btn)':x.e==='Okay'?'var(--leaf)':'var(--coral)';return `<rect x="${X}" y="${170-h}" width="40" height="${h}" rx="8" fill="${fill}" ${x.e==='Low'?'stroke="var(--ink)" stroke-dasharray="4 3"':''}/><text x="${X+20}" y="${164-h}" text-anchor="middle">${x.n}</text><text x="${X+20}" y="190" text-anchor="middle">${x.d}</text><text x="${X+20}" y="208" text-anchor="middle" style="font-weight:600">${x.e[0]}</text>`}).join('')}</svg><p class="mut" style="font-size:.875rem;margin:8px 0 0">Bars show tasks completed. L = Low, O = Okay, G = Great energy. Low-energy bars have a dashed outline.</p></div>${workloadSection()}${achievementSection()}${focusCard}`},
 plan:()=>{const ed=S._ed,ib='class="b o" style="padding:0 14px;min-width:48px"';
-const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required aria-describedby="edit-error"><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${i?'':'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${i<S.tasks.length-1?'':'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
+const hasActiveFilters =
+  taskFilters.search.trim() !== '' ||
+  taskFilters.subject !== 'all' ||
+  taskFilters.status !== 'all' ||
+  taskFilters.priorities.length !== 3 ||
+  taskFilters.sortDuration !== 'default' ||
+  taskFilters.sortPriority !== 'default';
+
+const subjects = [...new Set(S.tasks.map(t => t.s).filter(Boolean))].sort();
+
+const filteredTasks = filterAndSortTasks(S.tasks, taskFilters);
+const row=(t,i)=>ed===t.id?`<li><form data-a="save" data-v="${esc(t.id)}" data-occurrence="${occurrenceKey(t) || ''}" class="task-editor"><label class="f" for="e1">Task</label><input id="e1" name="t" type="text" value="${esc(t.t)}" required><label class="f" for="e2">Subject</label><input id="e2" name="s" type="text" value="${esc(t.s)}"><label class="f" for="e3">Minutes (5 to 180)</label><input id="e3" name="m" type="text" inputmode="numeric" value="${esc(t.m||25)}"><label class="f" for="e4">Tiny first step (shown on Low days)</label><input id="e4" name="tiny" type="text" value="${esc(t.tiny)}">${priorityFields(t)}${noteField(t)}${repeatFields(t)}<div class="row" style="margin-top:8px"><button class="b" type="submit">Save</button><button class="b o" type="button" data-a="cx">Cancel</button></div></form></li>`:`<li style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:12px 16px"><span data-summary="${i}" style="flex:1;min-width:180px">${planSummary(t)}</span><button ${ib} id="u${esc(t.id)}" data-a="up" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} up" ${!hasActiveFilters && i > 0 ? '' : 'disabled'}>↑</button><button ${ib} id="n${esc(t.id)}" data-a="dn" data-v="${esc(t.id)}" aria-label="Move ${esc(t.t)} down" ${!hasActiveFilters && i < S.tasks.length - 1 ? '' : 'disabled'}>↓</button><button ${ib} id="ed${esc(t.id)}" data-a="ed" data-v="${esc(t.id)}" aria-label="Edit ${esc(t.t)}">Edit</button><button ${ib} id="x${esc(t.id)}" data-a="del" data-v="${esc(t.id)}" aria-label="Delete ${esc(t.t)}${t.recurrence?' and stop repeats':''}">Delete${t.recurrence?' and stop repeats':''}</button></li>`;
 return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut" style="font-size:1.25rem">Add, edit and reorder your own tasks. Today recommends 2 tasks on Low days and 4 on Okay days. Reordering here keeps your own list separate.</p>
 <form class="card single-task" data-a="single">
   <h2>Add a task</h2>
   <div class="row">
-    <label>Task<input id="single-title" name="t" type="text" required aria-describedby="new-error"></label>
+    <label>Task   <input id="single-title"name="t" type="text" required aria-describedby="new-error"><span id="new-error" class="field-err" role="alert"></span></label>
     <label>Subject (optional)<input name="s" type="text"></label>
   </div>
   ${priorityFields()}
   ${repeatFields()}
   <button class="b" type="submit">Add task</button>
 </form>
-<details class="card ai-planner" id="ai-planner" ${aiState.open ? 'open' : ''}>${aiPlannerInner()}</details>
-<form data-a="bulk" class="card" style="margin-bottom:24px"><label class="f" for="bk">Add several tasks at once</label><p class="mut" id="bk-hint" style="font-size:.875rem;margin:0 0 8px">One per line. Optional format: <code>Subject: task | minutes | tiny first step</code></p><textarea id="bk" rows="5" aria-describedby="bk-hint bk-error" placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"></textarea><p id="bk-error" class="field-err" role="alert"></p><div class="row" style="margin-top:12px"><button class="b" type="submit">Add tasks</button><button class="b o" type="button" data-a="demo">Load demo tasks</button></div></form>
-<div class="row" style="justify-content:space-between;margin-bottom:12px"><h2 id="tasks-title" tabindex="-1" style="margin:0;font-size:1.25rem">Your tasks (${S.tasks.length})</h2><span class="row"><button class="b o" data-a="rst" id="reset-progress">Reset progress</button><button class="b o" data-a="clr" id="clear-all">${S._cf?'Tap again to delete all':'Clear all'}</button></span></div>
-${S.tasks.length?`<ul class="tl">${S.tasks.map(row).join('')}</ul>`:'<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">📝</div><h2>No tasks yet</h2><p class="mut" style="margin:0">Paste a few lines above to get started.</p></div>'}
+<details class="card ai-planner" id="ai-planner" ${aiState.open ? 'open' : ''}>
+  ${aiPlannerInner()}
+</details>
+<form data-a="bulk" class="card" style="margin-bottom:24px">
+  <label class="f" for="bk">Add several tasks at once</label>
+  <p class="mut" id="bk-hint" style="font-size:.875rem;margin:0 0 8px">
+    One per line. Optional format: <code>Subject: task | minutes | tiny first step</code>
+  </p>
+  <textarea
+    id="bk"
+    rows="5"
+    aria-describedby="bk-hint bk-error"
+    placeholder="Maths: Practise integration | 30 | Solve one example&#10;Read chapter 5&#10;History: Revise dates | 20"
+  ></textarea>
+  <p id="bk-error" class="field-err" role="alert"></p>
+  <div class="row" style="margin-top:12px">
+    <button class="b" type="submit">Add tasks</button>
+    <button class="b o" type="button" data-a="demo">Load demo tasks</button>
+  </div>
+</form>
+<section class="card task-filter-panel" aria-labelledby="task-filter-title">
+    <div class="task-filter-heading">
+      <h2 id="task-filter-title">Find and organise tasks</h2>
+      <p>Search, filter and sort your study tasks</p>
+    </div>
+
+    <div class="task-search-wrap">
+      <span aria-hidden="true">⌕</span>
+      <input
+        id="task-search"
+        type="search"
+        placeholder="Search by task title..."
+        value="${esc(taskFilters.search)}"
+        aria-label="Search tasks by title"
+      >
+    </div>
+
+    <div class="task-filter-grid">
+      <div class="task-filter-group">
+        <div class="task-filter-label">
+          <span class="filter-icon" aria-hidden="true">▤</span>
+          <div><h3>Subject</h3><p>Choose a subject</p></div>
+        </div>
+        <select data-task-filter="subject">
+          <option value="all">All subjects</option>
+          ${subjects.map(subject =>
+            `<option value="${esc(subject)}"
+              ${taskFilters.subject === subject ? 'selected' : ''}>
+              ${esc(subject)}
+            </option>`
+          ).join('')}
+        </select>
+      </div>
+
+      <div class="task-filter-group">
+        <div class="task-filter-label">
+          <span class="filter-icon" aria-hidden="true">✓</span>
+          <div><h3>Completion</h3><p>Filter by status</p></div>
+        </div>
+        <div class="task-pill-group">
+          ${['all', 'completed', 'pending'].map(value => `
+            <label class="task-pill">
+              <input type="radio" name="task-status"
+                data-task-filter="status" value="${value}"
+                ${taskFilters.status === value ? 'checked' : ''}>
+              <span>${value === 'all' ? 'All' : value === 'completed' ? 'Complete' : 'Pending'}</span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="task-filter-group">
+        <div class="task-filter-label">
+          <span class="filter-icon" aria-hidden="true">⚑</span>
+          <div><h3>Priority</h3><p>Filter by urgency</p></div>
+        </div>
+        <div class="task-pill-group priority-pills">
+          ${['all', 'high', 'medium', 'low'].map(value => `
+            <label class="task-pill">
+              <input type="checkbox"
+                data-priority-filter="${value}"
+                ${value === 'all'
+                  ? taskFilters.priorities.length === 3 ? 'checked' : ''
+                  : taskFilters.priorities.includes(value) ? 'checked' : ''}>
+              <span>${value === 'all' ? 'All' : value[0].toUpperCase() + value.slice(1)}</span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="task-sort-section">
+        <div class="task-filter-label">
+          <span class="filter-icon" aria-hidden="true">↕</span>
+          <div><h3>Sort by Duration</h3><p>Arrange by time required</p></div>
+        </div>
+        <select data-task-filter="sortDuration">
+          <option value="default" ${taskFilters.sortDuration === 'default' ? 'selected' : ''}>Default order</option>
+          <option value="asc" ${taskFilters.sortDuration === 'asc' ? 'selected' : ''}>Shortest first</option>
+          <option value="desc" ${taskFilters.sortDuration === 'desc' ? 'selected' : ''}>Longest first</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="task-filter-footer">
+      <span class="mut" aria-live="polite">
+        Showing ${filteredTasks.length} of ${S.tasks.length} tasks
+      </span>
+      <button type="button" class="b o" data-a="clear-task-filters">
+        Clear filters
+      </button>
+    </div>
+  </section>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px">
+  <h2 id="tasks-title" tabindex="-1" style="margin:0;font-size:1.25rem">Your tasks (${S.tasks.length})</h2>
+  <span class="row"><button class="b o" data-a="rst">Reset progress</button><button id="clear-all" class="b o" data-a="clr">${S._cf?'Tap again to delete all':'Clear all'}</button>
+  </span>
+</div>
+${
+  !S.tasks.length
+    ? `<div class="card" style="text-align:center">
+        <h2>No tasks yet</h2>
+        <p class="mut">Paste a few lines above to get started.</p>
+      </div>`
+    : filteredTasks.length
+      ? `<ul class="tl">${filteredTasks.map(task =>
+          row(task, S.tasks.indexOf(task))
+        ).join('')}</ul>`
+      : `<div class="card" style="text-align:center">
+          <h2>No matching tasks</h2>
+          <p class="mut">Try changing your search or filters.</p>
+        </div>`
+}
 ${subjectColorPanel()}
 ${completionLog()}
 <section class="card" style="margin-top:24px" aria-labelledby="backup-title">
@@ -1143,7 +1349,7 @@ ${completionLog()}
   <div id="backup-feedback" style="margin-top:12px"></div>
 </section>
 <div class="row" style="margin-top:24px"><a class="b o" href="#/onboard">Edit my name, subjects and study time</a><a class="b" href="#/checkin">Back to my day</a></div></div>`},
-design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h2>The problem</h2><p>Students abandon planners because long lists feel like accusations on low-energy days. Guilt leads to avoidance, avoidance leads to quitting.</p><h2>Personas</h2><div class="grid"><div class="card"><h3>Meera, 19, first-year engineering</h3><p class="mut" style="margin:0">Juggles six subjects and variable sleep. Needs permission to do less on bad days without feeling behind.</p></div><div class="card"><h3>Sam, 21, dyslexia, final-year</h3><p class="mut" style="margin:0">Dense screens tire him. Needs adjustable type, spacing and a way to hide clutter.</p></div></div><h2 style="margin-top:32px">Why each choice</h2><ul><li><b>Energy check-in first:</b> the plan follows the person, not the reverse.</li><li><b>Max two tiny steps on Low days:</b> lowers the barrier to starting; whitespace and soft surfaces lower visual load.</li><li><b>A plant, not a score:</b> growth feedback rewards progress without punishing missed days.</li><li><b>Accessibility panel on every page:</b> settings persist and include dyslexia mode, text size, high contrast, reduced motion and calm mode.</li><li><b>Never colour alone:</b> chips show ✓, done tasks show “Done ✓”, chart bars carry letters and patterns.</li><li><b>Your tasks, your words:</b> add many tasks at once, edit any detail and reorder; the top of the list is what appears on Low days.</li><li><b>Focus mode:</b> one number, big and readable; a break button removes the guilt of stopping.</li></ul></div>`
+design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h2>The problem</h2><p>Students abandon planners because long lists feel like accusations on low-energy days. Guilt leads to avoidance, avoidance leads to quitting.</p><h2>Personas</h2><div class="grid"><div class="card"><h3>Meera, 19, first-year engineering</h3><p class="mut" style="margin:0">Juggles six subjects and variable sleep. Needs permission to do less on bad days without feeling behind.</p></div><div class("card"><h3>Sam, 21, dyslexia, final-year</h3><p class("mut" style("margin:0">Dense screens tire him. Needs adjustable type, spacing and a way to hide clutter.</p></div></div><h2 style("margin-top:32px">Why each choice</h2><ul><li><b>Energy check-in first:</b> the plan follows the person, not the reverse.</li><li><b>Max two tiny steps on Low days:</b> lowers the barrier to starting; whitespace and soft surfaces lower visual load.</li><li><b>A plant, not a score:</b> growth feedback rewards progress without punishing missed days.</li><li><b>Accessibility panel on every page:</b> settings persist and include dyslexia mode, text size, high contrast, reduced motion and calm mode.</li><li><b>Never colour alone:</b> chips show ✓, done tasks show “Done ✓”, chart bars carry letters and patterns.</li><li><b>Your tasks, your words:</b> add many tasks at once, edit any detail and reorder; the top of the list is what appears on Low days.</li><li><b>Focus mode:</b> one number, big and readable; a break button removes the guilt of stopping.</li></ul></div>`
 };
 /* ---- Router ---- */
 let T={on:false},lastStage=0;
@@ -1326,6 +1532,19 @@ function showUndoToast(task, occurrence) {
 }
 
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
+if (a === 'clear-task-filters') {
+  taskFilters = {
+    search: '',
+    subject: 'all',
+    status: 'all',
+    priorities: ['low', 'medium', 'high'],
+    sortDuration: 'default',
+    sortPriority: 'default'
+  };
+
+  draw();
+  return;
+}
 if(a==='demo')demo();
 else if(a==='fresh'){
   if(S.demoMode){
@@ -1337,6 +1556,9 @@ else if(a==='fresh'){
   save();
   location.hash='#/onboard';
 }
+feature/task-search-filter-sort
+else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+
 else if (a === 'undo-tog') {
   if (!pendingUndo) return;
   const { taskId, occurrenceKey: occKey } = pendingUndo;
@@ -1360,6 +1582,7 @@ else if (a === 'undo-dismiss') {
 
 
 else if(a==='ap'){panel();openDialog($('#ap'))}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+
 else if(a==='dup-confirm')$('#dup-dialog').close('confirm')
 else if(a==='dup-cancel')$('#dup-dialog').close('cancel')
 else if(a==='clearDeadline'){
@@ -1651,7 +1874,8 @@ else if(a==='notify-perm'){
   }catch{
     say('Browser notifications not enabled. In-app alerts remain active.');
   }
-}});
+}
+});
 document.addEventListener('change', e => {
   const input = e.target;
   if (input.hasAttribute('data-br')) {
@@ -1661,6 +1885,40 @@ document.addEventListener('change', e => {
     paint();
     return;
   }
+
+  // Handle priority checkbox filters
+  if (input.dataset.priorityFilter) {
+    const value = input.dataset.priorityFilter;
+    const allPriorities = ['low', 'medium', 'high'];
+
+    if (value === 'all') {
+      taskFilters.priorities = allPriorities;
+    } else {
+      const selected = new Set(taskFilters.priorities);
+
+      if (input.checked) {
+        selected.add(value);
+      } else {
+        selected.delete(value);
+      }
+
+      // Never leave every priority unchecked.
+      taskFilters.priorities = selected.size
+        ? allPriorities.filter(priority => selected.has(priority))
+        : allPriorities;
+    }
+
+    draw(true);
+    return;
+  }
+
+  // Handle task filter dropdowns
+  if (input.dataset.taskFilter) {
+    taskFilters[input.dataset.taskFilter] = input.value;
+    draw(true);
+    return;
+  }
+
   if (input.hasAttribute('data-subject-color')) {
     if (!validColor(input.value)) return;
     S.subjectColors = { ...S.subjectColors, [input.dataset.subjectColor]: input.value };
@@ -1749,32 +2007,78 @@ document.addEventListener('change', e => {
   draw(true);
 
 });
-document.addEventListener('input',e=>{
-  const t=e.target;
-  if(t.id==='nt'||t.id==='bk'){fieldError(t);return}
-  if(t.id==='ai-goals'){aiState.goals=t.value;return}
-  if(t.id==='ai-hours'){aiState.availableHours=t.value;return}
-  if(t.id==='ai-energy'){aiState.energy=t.value;return}
-  if(t.dataset.aiSub){const subs=ensureAiSubjects(),idx=Number(t.dataset.i);if(subs[idx])subs[idx][t.dataset.aiSub]=t.value;return}
-  if(t.dataset.aiEdit&&t.dataset.aiEdit!=='included'){
-    const item=aiState.draft?.items?.[Number(t.dataset.i)];
-    if(!item)return;
-    item[t.dataset.aiEdit]=t.dataset.aiEdit==='m'?(parseInt(t.value,10)||0):t.value;
-    if(t.dataset.aiEdit==='m'&&aiState.draft){
-      const budget=$('#ai-budget');
-      if(budget){
-        const total=aiDraftTotal(aiState.draft);
-        const over=total>aiState.draft.availableMinutes;
-        const count=aiState.draft.items.filter(x=>x.included!==false).length;
-        budget.className=over?'ai-warn':'mut';
-        budget.textContent=`Selected: ${total} min of ${aiState.draft.availableMinutes} min available (${count} ${count===1?'task':'tasks'})${over?' · Over your time limit — adjust minutes or uncheck an item.':''}`;
-      }
+document.addEventListener('input', e => {
+  const t = e.target;
+
+  // Live task search
+  if (t.id === 'task-search') {
+    const cursorStart = t.selectionStart;
+    const cursorEnd = t.selectionEnd;
+
+    taskFilters.search = t.value;
+    draw(true);
+
+    const searchInput = $('#task-search');
+
+    if (searchInput) {
+      searchInput.focus();
+      searchInput.setSelectionRange(cursorStart, cursorEnd);
     }
+
     return;
   }
-  const k=t.dataset.set;if(!k)return;S.set[k]=t.type==='checkbox'?t.checked:t.type==='range'?+t.value:t.value;if(k==='size')$('#szv').textContent=t.value;save();apply()
+    // Keep AI planner inputs synchronized with their state.
+  if (t.id === 'nt' || t.id === 'bk') {
+    fieldError(t);
+    return;
+  }
+
+  if (t.id === 'ai-goals') {
+    aiState.goals = t.value;
+    return;
+  }
+
+  if (t.id === 'ai-hours') {
+    aiState.availableHours = t.value;
+    return;
+  }
+
+  if (t.id === 'ai-energy') {
+    aiState.energy = t.value;
+    return;
+  }
+
+  if (t.dataset.aiSub) {
+    const subs = ensureAiSubjects();
+    const idx = Number(t.dataset.i);
+
+    if (subs[idx]) {
+      subs[idx][t.dataset.aiSub] = t.value;
+    }
+
+    return;
+  }
+
+  if (t.dataset.aiEdit && t.dataset.aiEdit !== 'included') {
+    updateAiDraftItem(t);
+    return;
+  }
+
+  // Existing settings input handling
+  const k = t.dataset.set;
+  if (!k) return;
+
+  S.set[k] = t.type === 'checkbox'
+    ? t.checked
+    : t.type === 'range'
+      ? +t.value
+      : t.value;
+
+  if (k === 'size') $('#szv').textContent = t.value;
+
+  save();
+  apply();
 });
-document.addEventListener('toggle',e=>{if(e.target.id==='ai-planner')aiState.open=e.target.open},true);
 document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,a=f.dataset.a;
 if(a==='add'){const n=parse($('#nt').value);if(!n.length){fieldError($('#nt'),'Enter a task name.');return}confirmDuplicateTasks(n,'Add',()=>{S.tasks.push(...n);save();draw();$('#nt').focus();say('Task added')})}
 else if(a==='bulk'){const n=parse($('#bk').value);if(!n.length){fieldError($('#bk'),'Type at least one task, one per line.');return}confirmDuplicateTasks(n,'Add',()=>{S.tasks.push(...n);save();draw(true);$('#bk').focus();say(n.length+' tasks added')})}
@@ -1810,7 +2114,21 @@ else if(a==='pomo-save'){
   say('Timer durations saved');
   paint();
 }
-else if(a==='ai-generate') runAiGeneration();
+else if (a === 'ai-generate') {
+  const data = new FormData(f);
+
+  aiState.goals = String(data.get('goals') || '');
+  aiState.availableHours = String(data.get('availableHours') || '');
+  aiState.energy = String(data.get('energy') || '');
+
+  aiState.subjects = [...f.querySelectorAll('[data-ai-sub-row]')].map(row => ({
+    name: row.querySelector('[data-ai-sub="name"]').value.trim(),
+    priority: row.querySelector('[data-ai-sub="priority"]').value,
+    deadline: row.querySelector('[data-ai-sub="deadline"]').value
+  }));
+
+  runAiGeneration();
+}
 });
 document.addEventListener('keydown',e=>{
   const dialog = [...document.querySelectorAll('dialog[open]')].pop();
