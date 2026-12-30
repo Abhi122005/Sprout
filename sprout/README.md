@@ -30,6 +30,27 @@ _Add your screenshots to a `docs/` folder with these file names._
 - **Design decisions page** for judges
 - Empty, loading and storage-error states
 
+## Personalized study recommendations
+
+**Today** suggests one unfinished task from your visible goal and explains why.
+Your manual order takes precedence. In automatic order, when urgency, priority,
+deadline and energy suitability tie, Sprout favours the subject with more
+recorded completions (at least three across two local dates). With too little
+history or a tie, the existing order wins. You can still choose any task or
+show more tasks. Suggestions stay on this device and never reorder your list.
+
+## Weekly plan
+
+Open **Weekly plan** and set your study minutes for each day (0 for a day off). Choose subject priorities and optional energy preferences, then select **Generate plan**. Auto uses today's dated check-in, then patterns from the previous 28 days. Sprout keeps the latest check-in per day for up to 29 dates, including today. A weekday needs at least two dated observations. Completed focus sessions fill gaps in daily logs. Ties and missing evidence are neutral.
+
+Sprout fits whole tasks into the remaining days of this Monday–Sunday week. It considers deadlines, priorities and workload. A task that cannot fit stays unscheduled with a reason. Adjust your minutes or edit the task in **My tasks**, then **Regenerate**.
+
+Choose a day and **Move**, or use **Up** and **Down** to pin a day's order. **Unpin** returns a task to automatic planning. **Remove** leaves the original task intact and **Restore** puts it back in consideration. Regeneration keeps manual choices and flags conflicts. Each Monday starts fresh with your saved preferences on this device.
+
+## Achievement badges
+
+Insights shows earned and locked badges with requirements and progress. Badges award automatically, persist after reload, and are not unlocked by demo data. **Weekly Goal Achieved** uses the number of tasks scheduled in the generated Weekly plan; **7-Day Study Streak** and **Consistent Learner** use completion dates, and **50 Tasks Completed** counts distinct completions.
+
 ## Task priorities and deadlines
 
 In **My tasks**, add or edit a task to choose **High**, **Medium** (the

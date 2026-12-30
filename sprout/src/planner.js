@@ -83,36 +83,24 @@ export function filterAndSortTasks(tasks, filters = {}) {
       (status === 'pending' && !task.done);
 
     const taskPriorityValue = (task.priority || 'medium').toLowerCase();
-
     const matchesPriority = priorities.includes(taskPriorityValue);
 
     return matchesSearch && matchesSubject && matchesStatus && matchesPriority;
   });
 
   return result.sort((a, b) => {
-    const priorityOrder = { high: 0, medium: 1, low: 2 };
-
-    // Priority is the primary sorting criterion
     if (sortPriority !== 'default') {
-      const priorityA = priorityOrder[
-        (a.priority || 'medium').toLowerCase()
-      ] ?? 1;
-
-      const priorityB = priorityOrder[
-        (b.priority || 'medium').toLowerCase()
-      ] ?? 1;
+      const priorityA = PRIORITY_ORDER[(a.priority || 'medium').toLowerCase()] ?? 1;
+      const priorityB = PRIORITY_ORDER[(b.priority || 'medium').toLowerCase()] ?? 1;
 
       const priorityDifference =
         sortPriority === 'asc'
           ? priorityA - priorityB
           : priorityB - priorityA;
 
-      if (priorityDifference !== 0) {
-        return priorityDifference;
-      }
+      if (priorityDifference !== 0) return priorityDifference;
     }
 
-    // Duration is the secondary sorting criterion
     if (sortDuration === 'asc') {
       return (Number(a.m) || 25) - (Number(b.m) || 25);
     }
@@ -123,5 +111,27 @@ export function filterAndSortTasks(tasks, filters = {}) {
 
     return 0;
   });
+}
 
+export function taskKey(task) {
+  const clean = value =>
+    String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+  const subject = clean(task?.s) || 'general';
+  return subject + '\u0000' + clean(task?.t);
+}
+
+export function findDuplicateTasks(tasks, candidates, ignoreId = null) {
+  const seen = new Set(
+    tasks
+      .filter(task => ignoreId == null || task.id != ignoreId)
+      .map(taskKey)
+  );
+
+  return candidates.filter(task => {
+    const key = taskKey(task);
+    const duplicate = seen.has(key);
+    seen.add(key);
+    return duplicate;
+  });
 }
