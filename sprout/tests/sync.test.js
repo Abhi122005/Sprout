@@ -6,6 +6,7 @@ const defaults = {
   set: { theme: 'auto' }, name: '', subs: [], time: 'Morning', energy: null, tasks: [], hist: [],
   completionHistory: [], occurrenceHistory: [], focusHistory: [], streak: 0, subjectColors: {},
   earnedBadges: [], demoMode: false, energyCheckins: [], weekly: null,
+  workload: { dismissed: {}, snapshots: [] },
 };
 const task = (id, extra) => ({ id, t: 'Task ' + id, s: 'General', done: false, ...extra });
 const titles = doc => doc.tasks.map(item => item.t);
@@ -126,6 +127,13 @@ describe('mergeDocs', () => {
     const theirs = { weekly: week('2026-12-28', { availability: [60], pins: [{ key: '1' }] }) };
     expect(merge(base, mine, theirs).weekly)
       .toEqual(week('2026-12-28', { availability: [90], pins: [{ key: '1' }] }));
+  });
+
+  it('keeps workload history and dismissed suggestions from both sides', () => {
+    const side = (key, date) => ({ workload: { dismissed: { [key]: date }, snapshots: [{ date }] } });
+    const { workload } = merge({}, side('a', '2026-12-02'), side('b', '2026-12-01'));
+    expect(workload.dismissed).toEqual({ a: '2026-12-02', b: '2026-12-01' });
+    expect(workload.snapshots.map(row => row.date)).toEqual(['2026-12-01', '2026-12-02']);
   });
 
   it('ignores key order when comparing', () => {

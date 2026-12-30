@@ -115,7 +115,7 @@ this browser, as before.
 
 ### How it behaves
 - **Synced:** name, subjects, study time, tasks, manual order, weekly plan,
-  completion, energy check-in and focus history, streak, badges, subject colors
+  completion, energy check-in, focus and workload history, streak, badges, subject colors
   and timer durations.
 - **Per device:** accessibility settings, today's energy choice, break reminder
   and the running timer.

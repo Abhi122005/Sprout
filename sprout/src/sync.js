@@ -6,12 +6,15 @@ export const BACKUP_KEY = 'sprout.backup';
 // Everything else (accessibility settings, running timer, today's check-in) stays on the device.
 const FIELDS = ['name', 'subs', 'time', 'tasks', 'recommendationOrder', 'hist', 'completionHistory',
   'occurrenceHistory', 'focusHistory', 'streak', 'subjectColors', 'pomodoro',
-  'earnedBadges', 'demoMode', 'energyCheckins', 'weekly'];
+  'earnedBadges', 'demoMode', 'energyCheckins', 'weekly', 'workload'];
 // These describe one occurrence together, so mixing them from two devices would corrupt a task.
 const SCHEDULE = ['done', 'recurrence', 'scheduledFor', 'completedOn', 'nextScheduledFor', 'deadline'];
 
+// Fields the app only creates on first use. Sending them empty lets a sync clear them.
+const UNSET = { recommendationOrder: null, energyCheckins: [], weekly: null };
+
 export const pick = state => JSON.parse(JSON.stringify(
-  Object.fromEntries(FIELDS.map(field => [field, state[field]]))));
+  Object.fromEntries(FIELDS.map(field => [field, state[field] ?? UNSET[field]]))));
 
 // A weekly plan's manual changes only make sense with the week they were made for.
 const WEEK_PLAN = ['week', 'pins', 'excluded', 'plannedKeys'];
@@ -82,6 +85,12 @@ export function mergeDocs(base, local, remote, preferLocal) {
   const weekly = mergeObject(base.weekly || {}, local.weekly || {}, remote.weekly || {},
     preferLocal, WEEK_PLAN);
   merged.weekly = Object.keys(weekly).length ? weekly : null;
+  merged.workload = {
+    dismissed: mergeObject(base.workload?.dismissed, local.workload?.dismissed,
+      remote.workload?.dismissed, preferLocal),
+    snapshots: mergeList(base.workload?.snapshots, local.workload?.snapshots,
+      remote.workload?.snapshots, preferLocal, row => row.date).sort(byText('date')),
+  };
   merged.subjectColors = object('subjectColors');
   merged.pomodoro = object('pomodoro');
   return merged;
