@@ -9,6 +9,7 @@ import {
 } from './achievements.js';
 import { visibleTasks, plantStage, parseTasks, moveTask, toggleTask, deleteTask, taskKey, findDuplicateTasks } from "./planner.js";
 import { loadState, saveState } from "./storage.js";
+import { createStudyBackup, importStudyBackup } from "./data-backup.js";
 import {
   DEFAULT_POMODORO, MIN_DURATION, MAX_FOCUS_MINUTES, MAX_BREAK_MINUTES,
   MIN_LONG_BREAK_INTERVAL, MAX_LONG_BREAK_INTERVAL,
@@ -1070,6 +1071,16 @@ return `<div style="max-width:760px;margin:auto"><h1>My tasks</h1><p class="mut"
 ${S.tasks.length?`<ul class="tl">${S.tasks.map(row).join('')}</ul>`:'<div class="card" style="text-align:center"><div aria-hidden="true" style="font-size:3rem">📝</div><h2>No tasks yet</h2><p class="mut" style="margin:0">Paste a few lines above to get started.</p></div>'}
 ${subjectColorPanel()}
 ${completionLog()}
+<section class="card" style="margin-top:24px" aria-labelledby="backup-title">
+  <h2 id="backup-title" style="font-size:1.25rem;margin-top:0">Backup &amp; restore</h2>
+  <p class="mut" style="margin:0 0 12px">Export a JSON backup of your study data, or restore a validated backup without overwriting existing data on errors.</p>
+  <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">
+    <button class="b o" type="button" id="export-backup" data-a="export-backup">Export backup (JSON)</button>
+    <label class="b o" for="import-backup-file" style="cursor:pointer">Import backup (JSON)</label>
+    <input id="import-backup-file" type="file" accept=".json,application/json" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)" />
+  </div>
+  <div id="backup-feedback" style="margin-top:12px"></div>
+</section>
 <div class="row" style="margin-top:24px"><a class="b o" href="#/onboard">Edit my name, subjects and study time</a><a class="b" href="#/checkin">Back to my day</a></div></div>`},
 design:()=>`<div style="max-width:760px;margin:auto"><h1>Design decisions</h1><h2>The problem</h2><p>Students abandon planners because long lists feel like accusations on low-energy days. Guilt leads to avoidance, avoidance leads to quitting.</p><h2>Personas</h2><div class="grid"><div class="card"><h3>Meera, 19, first-year engineering</h3><p class="mut" style="margin:0">Juggles six subjects and variable sleep. Needs permission to do less on bad days without feeling behind.</p></div><div class="card"><h3>Sam, 21, dyslexia, final-year</h3><p class="mut" style="margin:0">Dense screens tire him. Needs adjustable type, spacing and a way to hide clutter.</p></div></div><h2 style="margin-top:32px">Why each choice</h2><ul><li><b>Energy check-in first:</b> the plan follows the person, not the reverse.</li><li><b>Max two tiny steps on Low days:</b> lowers the barrier to starting; whitespace and soft surfaces lower visual load.</li><li><b>A plant, not a score:</b> growth feedback rewards progress without punishing missed days.</li><li><b>Accessibility panel on every page:</b> settings persist and include dyslexia mode, text size, high contrast, reduced motion and calm mode.</li><li><b>Never colour alone:</b> chips show ✓, done tasks show “Done ✓”, chart bars carry letters and patterns.</li><li><b>Your tasks, your words:</b> add many tasks at once, edit any detail and reorder; the top of the list is what appears on Low days.</li><li><b>Focus mode:</b> one number, big and readable; a break button removes the guilt of stopping.</li></ul></div>`
 };
@@ -1465,6 +1476,21 @@ else if(a==='wl-restore'){
   focusFirst('#workload-title', '#main');
   say('Dismissed workload suggestions restored');
 }
+else if(a==='export-backup'){
+  const backup = createStudyBackup(S);
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `sprout-backup-${localDateKey()}.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  const fb = $('#backup-feedback');
+  if (fb) fb.innerHTML = '<p role="status" class="mut" style="margin:0">Backup downloaded.</p>';
+  say('Study backup downloaded');
+}
 else if(a==='br-dismiss'){
   S.breakReminder=dismissReminder(S.breakReminder);
   save();
@@ -1757,6 +1783,33 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const input = e.target;
+  if (input.id === 'import-backup-file') {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    file.text().then(raw => {
+      const result = importStudyBackup(localStorage, raw, DEF, KEY);
+      if (!result.ok) {
+        const fb = $('#backup-feedback');
+        if (fb) {
+          fb.innerHTML = `<div role="alert" class="field-err"><p style="margin:0 0 6px"><strong>Import rejected — your existing data was not changed.</strong></p><ul style="margin:0;padding-left:20px">${result.errors.map(err => `<li>${esc(err)}</li>`).join('')}</ul></div>`;
+        }
+        say('Backup import failed. Existing data unchanged.');
+        return;
+      }
+      S = result.data;
+      apply();
+      draw(true);
+      const fb = $('#backup-feedback');
+      if (fb) fb.innerHTML = '<p role="status" class="mut" style="margin:0">Backup imported successfully.</p>';
+      say('Backup imported successfully');
+    }).catch(() => {
+      const fb = $('#backup-feedback');
+      if (fb) fb.innerHTML = '<p role="alert" class="field-err" style="margin:0">Could not read the selected backup file. Your existing data was not changed.</p>';
+      say('Could not read backup file');
+    });
+    return;
+  }
   if (input.hasAttribute('data-subject-hex')) {
     const key = input.dataset.subjectHex;
     if (!validColor(input.value)) {
