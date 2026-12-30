@@ -590,7 +590,13 @@ function recordSessionIfNeeded(status = 'completed') {
     energy: S.energyDate === day ? S.energy : undefined,
     status,
   });
-  if (!result.entry) return null;
+  if (!result.entry) {
+    if (result.timer !== T && result.timer?.recorded) {
+      T = result.timer;
+      persistActiveTimer();
+    }
+    return null;
+  }
   S.focusHistory = result.history;
   T = result.timer;
   S._fhcf = false;
@@ -1188,11 +1194,14 @@ function paint(){
 let lastAnnouncedMinute = null;
 function tickCompletion(){
   if(T.mode==='focus'){
-    recordSessionIfNeeded('completed');
-    const nextKind=recommendedBreakType(T);
-    const nextMins=Math.round((nextKind==='long'?T.longBreak:T.shortBreak)/60);
-    notifyCompletion(`Focus session complete. Nice work! Ready for a ${nextMins}-minute ${nextKind} break?`);
-  }else{
+    const entry=recordSessionIfNeeded('completed');
+    if(entry){
+      const nextKind=recommendedBreakType(T);
+      const nextMins=Math.round((nextKind==='long'?T.longBreak:T.shortBreak)/60);
+      notifyCompletion(`Focus session complete. Nice work! Ready for a ${nextMins}-minute ${nextKind} break?`);
+    }
+  }else if(!T.recorded){
+    T={...T,recorded:true};
     notifyCompletion('Break over. Ready when you are.');
   }
   clearInterval(T.iv);
