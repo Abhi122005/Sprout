@@ -1553,7 +1553,7 @@ else if(a==='fresh'){
   save();
   location.hash='#/onboard';
 }
-else if(a==='ap'){panel();$('#ap').showModal()}else if(a==='apx')$('#ap').close();else if(a==='apr'){S.set={...DEF.set};save();apply();panel()}
+
 
 else if (a === 'undo-tog') {
   if (!pendingUndo) return;
